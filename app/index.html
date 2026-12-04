@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@latest/dist/galmuri.css">
 <!-- 캐시버스터: app.js/style.css 고칠 때마다 ?v= 숫자를 올릴 것 (GitHub Pages가 10분 캐시) -->
-<link rel="stylesheet" href="style.css?v=29">
+<link rel="stylesheet" href="style.css?v=30">
 </head>
 <body>
 
@@ -26,24 +26,20 @@
 
 <main>
   <!-- 보내기 -->
-  <section id="tab-send" class="tab">
+  <section id="tab-send" class="tab active">
     <div class="preview-box">
       <canvas id="preview" width="320" height="64"></canvas>
       <div class="preview-label">잔상 미리보기</div>
     </div>
 
-    <!-- 글자 입력 없음: 아래 아이콘 버튼으로만 문구를 만든다 (읽기 전용 표시칸) -->
-    <div id="sendText" class="editbox" data-ph="아래 아이콘을 눌러 주세요"></div>
-
-    <!-- 아이콘 키보드: 완드가 그릴 수 있는 크리스마스 아이콘 (펌웨어 폰트에 직접 그린 10종) -->
+    <!-- 아이콘을 누르면 그 아이콘 하나를 바로 완드에 표시 (글자 입력·표시 버튼 없음).
+         완드가 그릴 수 있는 크리스마스 아이콘 = 펌웨어 폰트에 직접 그린 10종 -->
     <div class="sym-row" id="symRow">
       <button class="sym">🎄</button><button class="sym">⭐</button>
       <button class="sym">❄</button><button class="sym">🎁</button>
       <button class="sym">🔔</button><button class="sym">⛄</button>
       <button class="sym">🧦</button><button class="sym">🕯</button>
       <button class="sym">✨</button><button class="sym">❤</button>
-      <button class="sym sym-act" data-act="back">⌫</button>
-      <button class="sym sym-act" data-act="clear">비우기</button>
     </div>
 
     <div class="color-row" id="colorRow">
@@ -61,25 +57,11 @@
       <input type="color" id="gradB" value="#5AA9FF">
     </div>
 
-    <button id="btnShow" class="btn-primary">✨ 지금 표시</button>
-
     <div class="preset-head">
       <span id="presetTitle">보내기 프리셋</span>
       <button id="btnAddPreset" class="chip">+ 추가</button>
     </div>
     <ul id="presetList" class="preset-list"></ul>
-  </section>
-
-  <!-- 보관함 (시작 화면) -->
-  <section id="tab-slots" class="tab active">
-    <div class="slots-head">
-      <span>기기에 저장된 메시지</span>
-      <span id="slotCount" class="muted"></span>
-    </div>
-    <p id="slotsEmptyHint" class="hint">완드를 연결하면 저장된 메시지를 불러와요</p>
-    <ul id="slotList" class="slot-list"></ul>
-    <button id="btnSaveNew" class="btn-primary">💾 현재 문구를 슬롯에 저장</button>
-    <p class="hint">기기를 두번 터치하면 메시지가 순서대로 바뀌어요</p>
   </section>
 
   <!-- 설정 -->
@@ -180,7 +162,7 @@
     <div class="about-card">
       <div class="about-logo">🪄</div>
       <div class="about-name">선물</div>
-      <div class="about-ver">앱 버전 v0.1 · <span id="buildStamp">빌드 12/04 14:22</span></div>
+      <div class="about-ver">앱 버전 v0.1 · <span id="buildStamp">빌드 12/04 16:17</span></div>
       <div class="about-credits">
         <div><span>앱 · 펌웨어</span><b>민경</b></div>
         <div><span>하드웨어</span><b>지선</b></div>
@@ -191,12 +173,11 @@
 </main>
 
 <nav>
-  <button data-tab="send">📤<span>보내기</span></button>
-  <button data-tab="slots" class="on">📂<span>보관함</span></button>
+  <button data-tab="send" class="on">📤<span>보내기</span></button>
   <button data-tab="settings">⚙️<span>설정</span></button>
 </nav>
 
-<script src="font8x8.js?v=29"></script>
-<script src="app.js?v=29"></script>
+<script src="font8x8.js?v=30"></script>
+<script src="app.js?v=30"></script>
 </body>
 </html>

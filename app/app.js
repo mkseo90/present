@@ -409,6 +409,7 @@ function refreshSlots() {
 }
 function renderSlots() {
   const ul = $("slotList");
+  if (!ul) return;  // 보관함 탭 없음(연말판) — 슬롯은 기기가 시딩, 톡톡으로 전환
   ul.innerHTML = "";
   $("slotCount").textContent = `${state.slots.length}/12 사용`;
   $("slotsEmptyHint").style.display = state.slots.length ? "none" : "";
@@ -461,16 +462,10 @@ $("colorRow").addEventListener("click", (e) => {
 });
 document.querySelector('.swatch[data-color="FF4FA0"]').classList.add("on");
 
-// 문구 = 아이콘 버튼으로만 쌓는다 (글자 입력 없음). 표시칸은 읽기 전용
-const MAX_ICONS = 12;
-let sendIcons = [];
+// 문구 = 마지막으로 누른 아이콘 하나 (글자 입력 없음)
+let sendIcon = "";
 function getSendText() {
-  return sendIcons.join("");
-}
-function setSendIcons(arr) {
-  sendIcons = arr.slice(0, MAX_ICONS);
-  $("sendText").textContent = sendIcons.join("");
-  renderPreview();
+  return sendIcon;
 }
 
 // 키보드가 올라오면(특히 iOS: 주소창·북마크바까지 같이 떠서 화면을 다 먹는다)
@@ -484,7 +479,6 @@ function keepEditVisible() {
     document.querySelector("#tab-send .preview-box").scrollIntoView({ block: "start", behavior: "smooth" });
   }, 250);
 }
-$("sendText").addEventListener("focus", keepEditVisible);
 if (window.visualViewport) window.visualViewport.addEventListener("resize", keepEditVisible);
 
 // ── Bluefy 북마크 바 숨기기 ─────────────────────────────────────────
@@ -533,40 +527,23 @@ if (window.visualViewport) window.visualViewport.addEventListener("resize", () =
   kbChanged(window.visualViewport.height < layoutH * 0.75);
 });
 
-// 아이콘 키보드: 누르면 뒤에 하나 붙는다. ⌫ = 하나 지우기, 비우기 = 전부
+// 아이콘 키보드: 누르면 그 아이콘 하나를 바로 완드에 표시
 document.querySelectorAll("#symRow .sym").forEach((b) => {
   b.addEventListener("click", (e) => {
     e.preventDefault();
-    if (b.dataset.act === "back") setSendIcons(sendIcons.slice(0, -1));
-    else if (b.dataset.act === "clear") setSendIcons([]);
-    else if (sendIcons.length < MAX_ICONS) setSendIcons([...sendIcons, b.textContent]);
+    document.querySelectorAll("#symRow .sym").forEach((x) => x.classList.toggle("on", x === b));
+    sendIcon = b.textContent;
+    renderPreview();
+    sendLine(`SHOW ${currentColorSpec()} ${sendIcon}`).catch(() => {});
   });
 });
 $("gradA").addEventListener("input", renderPreview);
 $("gradB").addEventListener("input", renderPreview);
 
-$("btnShow").onclick = () => {
-  const text = getSendText();
-  if (!text) return;
-  sendLine(`SHOW ${currentColorSpec()} ${text}`).catch(() => {});
-};
-
 $("btnAddPreset").onclick = () => {
   const text = getSendText();
   if (!text) { alert("먼저 아이콘을 골라 주세요"); return; }
   setPresets([...getPresets(), { color: currentColorSpec(), text }]);
-};
-
-$("btnSaveNew").onclick = () => {
-  const text = getSendText();
-  if (!text) { alert("보내기 탭에서 아이콘을 먼저 골라 주세요"); return; }
-  const used = new Set(state.slots.map((s) => s.n));
-  let n = 1;
-  while (used.has(n) && n <= 12) n++;
-  if (n > 12) { alert("슬롯이 가득 찼어요"); return; }
-  sendLine(`SAVE ${n} ${currentColorSpec()} ${text}`)
-    .then(() => setTimeout(refreshSlots, 250))
-    .catch(() => {});
 };
 
 $("bright").oninput = (e) => { $("brightVal").textContent = e.target.value + "%"; };
