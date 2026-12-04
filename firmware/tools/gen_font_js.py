@@ -53,13 +53,13 @@ def parse_header(path, name, expect_glyphs):
 
 
 def parse_ext_cps(path):
-    """font8x8_ext.h 의 FONT8_EXT_CP 배열(uint16 코드포인트 목록)을 뽑는다."""
+    """font8x8_ext.h 의 FONT8_EXT_CP 배열(코드포인트 목록, 이모지 포함)을 뽑는다."""
     with open(path, encoding="utf-8") as f:
         src = f.read()
-    start = src.index("uint16_t FONT8_EXT_CP[")
+    start = src.index("uint32_t FONT8_EXT_CP[")
     body = src[src.index("{", start) + 1:]
     body = body[:body.index("}")]
-    return [int(h, 16) for h in re.findall(r"0[xX]([0-9a-fA-F]{4})", body)]
+    return [int(h, 16) for h in re.findall(r"0[xX]([0-9a-fA-F]{4,6})", body)]
 
 
 def main():
@@ -86,7 +86,7 @@ def main():
         f.write("  // 한글 음절 U+AC00~U+D7A3 (11172자). 인덱스 = 코드포인트 - 0xAC00\n")
         f.write('  window.FONT8_KR = unb64("%s");\n' % base64.b64encode(kr_bin).decode())
         f.write("  // 확장(자모+기호): FONT8_EXT_CP[i]의 글리프 = FONT8_EXT[i*8..]\n")
-        f.write("  window.FONT8_EXT_CP = [%s];\n" % ",".join("0x%04X" % c for c in ext_cps))
+        f.write("  window.FONT8_EXT_CP = [%s];\n" % ",".join("0x%05X" % c for c in ext_cps))
         f.write('  window.FONT8_EXT = unb64("%s");\n' % base64.b64encode(ext_bin).decode())
         f.write("})();\n")
 

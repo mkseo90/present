@@ -30,6 +30,93 @@ def render_glyph(ch):
     pad = 8 - len(cols)
     return [0] * (pad // 2) + cols + [0] * (pad - pad // 2)
 
+# 크리스마스 아이콘: 폰트에 없는 그림이라 직접 그린다. LED가 7개라 7행, 폭 7.
+# 위 = bit0(맨 위 LED). 코드포인트는 실제 이모지라 앱에서 이모지 그대로 입력·미리보기된다
+ICONS = {
+    "🎄": ["...#...",
+          "..###..",
+          ".#####.",
+          "..###..",
+          ".#####.",
+          "#######",
+          "...#..."],
+    "⭐": ["...#...",
+          "...#...",
+          "#######",
+          ".#####.",
+          "..###..",
+          ".##.##.",
+          "##...##"],
+    "❄": ["#..#..#",
+          ".#.#.#.",
+          "..###..",
+          "#######",
+          "..###..",
+          ".#.#.#.",
+          "#..#..#"],
+    "🎁": [".#...#.",
+          "..#.#..",
+          "#######",
+          "#..#..#",
+          "#######",
+          "#..#..#",
+          "#######"],
+    "🔔": ["...#...",
+          "..###..",
+          ".#####.",
+          ".#####.",
+          ".#####.",
+          "#######",
+          "...#..."],
+    "⛄": ["..###..",
+          "..###..",
+          "...#...",
+          ".#####.",
+          "#######",
+          "#######",
+          ".#####."],
+    "🧦": ["..###..",
+          "..###..",
+          "..###..",
+          "..###..",
+          ".####..",
+          "#####..",
+          "####..."],
+    "🕯": ["...#...",
+          "..#.#..",
+          "...#...",
+          "..###..",
+          "..###..",
+          "..###..",
+          ".#####."],
+    "✨": ["...#...",
+          "...#...",
+          "..###..",
+          "#######",
+          "..###..",
+          "...#...",
+          "...#..."],
+    "❤": [".##.##.",
+          "#######",
+          "#######",
+          "#######",
+          ".#####.",
+          "..###..",
+          "...#..."],
+}
+
+def icon_cols(rows):
+    w = len(rows[0])
+    cols = []
+    for x in range(w):
+        b = 0
+        for y, row in enumerate(rows):
+            if row[x] == "#":
+                b |= 1 << y
+        cols.append(b)
+    pad = 8 - w
+    return [0] * (pad // 2) + cols + [0] * (pad - pad // 2)
+
 def ascii_art(cols):
     return "\n".join(
         "".join("#" if cols[x] >> y & 1 else "." for x in range(8)) for y in range(H)
@@ -58,7 +145,7 @@ def main():
     if "--preview" in sys.argv:
         for ch in sys.argv[sys.argv.index("--preview") + 1]:
             print(f"--- {ch!r}")
-            print(ascii_art(render_glyph(ch)))
+            print(ascii_art(icon_cols(ICONS[ch]) if ch in ICONS else render_glyph(ch)))
         return
     base = __file__.replace("tools\\gen_font.py", "pov-wand\\")
     emit(base + "font8x8.h", "FONT8",
@@ -71,22 +158,23 @@ def main():
     # 확장 글자: 한글 자모(ㅋㅋ/ㅠㅠ용) + 자주 쓰는 기호. 코드포인트 표와 글리프 표 한 쌍
     ext_chars = [chr(c) for c in range(0x3131, 0x3164)] + \
                 list("♥♡★☆♪♩♬←→↑↓○●◎△▲▽▼□■◇◆…‥「」『』~—·〜℃") + \
-                list("‘’“”₩")  # iOS 스마트따옴표('' "") + ₩(한국어 자판의 \ 자리)
+                list("‘’“”₩") + \
+                list(ICONS)  # iOS 스마트따옴표('' "") + ₩(한국어 자판의 \ 자리) + 크리스마스 아이콘
     lines = [
         "// 자동 생성 파일 — gen_font.py (Galmuri7, OFL 라이선스). 직접 수정하지 말 것",
         "#pragma once",
         "#include <stdint.h>",
         "",
-        "// 확장 글자: 한글 자모(U+3131~) + 기호. FONT8_EXT_CP[i] 의 글리프 = FONT8_EXT[i]",
+        "// 확장 글자: 한글 자모(U+3131~) + 기호 + 크리스마스 아이콘(이모지). FONT8_EXT_CP[i] 의 글리프 = FONT8_EXT[i]",
         "#define FONT8_EXT_COUNT %d" % len(ext_chars),
-        "static const uint16_t FONT8_EXT_CP[FONT8_EXT_COUNT] = {",
+        "static const uint32_t FONT8_EXT_CP[FONT8_EXT_COUNT] = {",   # 이모지는 0xFFFF를 넘는다
     ]
-    cps = ", ".join("0x%04X" % ord(ch) for ch in ext_chars)
+    cps = ", ".join("0x%05X" % ord(ch) for ch in ext_chars)
     lines.append("  " + cps)
     lines.append("};")
     lines.append("static const uint8_t FONT8_EXT[FONT8_EXT_COUNT][8] = {")
     for ch in ext_chars:
-        cols = render_glyph(ch)
+        cols = icon_cols(ICONS[ch]) if ch in ICONS else render_glyph(ch)
         lines.append("  { %s }, // '%s'" % (", ".join("0x%02X" % b for b in cols), ch))
     lines.append("};")
     with open(base + "font8x8_ext.h", "w", encoding="utf-8") as f:

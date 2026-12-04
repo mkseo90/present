@@ -218,6 +218,9 @@ struct Config {
   uint8_t startSlot = 1;
   uint8_t flip = 0;           // 1 = 컬럼 역순 출력 (스윙 방향에 따른 좌우반전 보정)
   uint8_t swingDps = 70;      // 스윙 감지 문턱(도/초). 낮을수록 살살 흔들어도 잔상 (SET SWING)
+  uint8_t twoway = 0;         // 0 = 한방향(기본): 한쪽 스트로크에서만 그린다 — 거울 글자 원천 차단.
+                              // 1 = 양방향(왕복 모두). 0이 기본인 이유: 이 필드 추가 전의 /cfg 파일은
+                              // 이 자리가 구조체 패딩(보통 0)이라 업데이트 후에도 한방향이 된다
 } cfg;
 
 // 표시 버퍼: 컬럼당 8픽셀 × RGB
@@ -225,6 +228,14 @@ struct Content {
   uint16_t cols = 0;
   uint8_t px[MAX_COLS][8][3]; // [컬럼][행][RGB]
 } content;
+
+// 한방향 페이지 넘김: 눈은 ~1/15초 동안 본 것만 한 장면으로 겹쳐 본다 → 손 스윙 한 번에
+// 또렷이 보이는 건 3~4글자뿐이다 (10/28 실측: "안녕하세요"·"가나다라마바사" 모두 앞 3글자만).
+// 긴 문장은 스윙마다 4글자씩 차례로 보여주고, 한 바퀴 돌면 한 번 쉰다(문장 경계 표시)
+#define PAGE_COLS 36          // 4글자 = (글자 8 + 간격 1) × 4
+uint16_t povPage = 0;         // 다음에 그릴 페이지
+bool povRest = false;         // 문장 끝 → 다음 스윙 한 번은 비움
+void contentChanged() { povPage = 0; povRest = false; }
 
 // 보드 내장 LED(빨강)를 0.5초 주기로 깜빡여 "펌웨어 살아있음"을 눈으로 보여준다.
 // 외부 LED 하네스와 전혀 무관한 신호라 배선 문제와 펌웨어 문제를 분리할 수 있다.
@@ -369,28 +380,31 @@ uint32_t nextCp(const char** pp) {
   return cp;
 }
 
+// 이모지 뒤에 붙는 보이지 않는 수식 문자(iOS가 ❄️ ⛄️ ❤️ 등에 자동으로 붙인다) — 칸을 차지하면 안 된다
+bool invisibleCp(uint32_t cp) { return cp == 0xFE0F || cp == 0xFE0E || cp == 0x200D; }
+
 // 코드포인트 → 8컬럼 글리프. 폰트 없는 글자는 ▯
 void glyphFor(uint32_t cp, uint8_t out[8]) {
   if (cp >= 0x20 && cp < 0x7F) { memcpy(out, FONT8[cp - 0x20], 8); return; }
   if (cp >= 0xAC00 && cp <= 0xD7A3) { memcpy(out, FONT8_KR[cp - 0xAC00], 8); return; }
-  for (uint16_t i = 0; i < FONT8_EXT_COUNT; i++)   // 자모·기호 (84자, 선형 탐색으로 충분)
+  for (uint16_t i = 0; i < FONT8_EXT_COUNT; i++)   // 자모·기호·크리스마스 아이콘 (99자, 선형 탐색으로 충분)
     if (FONT8_EXT_CP[i] == cp) { memcpy(out, FONT8_EXT[i], 8); return; }
   memset(out, 0x81, 8); out[0] = out[7] = 0xFF;  // ▯
 }
 
 void renderText(const char* text, const ColorSpec& cs) {
   content.cols = 0;
+  contentChanged();
   // 1차: 전체 폭 계산 (글자 8컬럼 + 간격 1)
   uint16_t total = 0;
   for (const char* p = text; *p && total < MAX_COLS; ) {
-    nextCp(&p);
-    total += 9;
+    if (!invisibleCp(nextCp(&p))) total += 9;
   }
   uint16_t x = 0;
   for (const char* p = text; *p && content.cols < MAX_COLS - 9; ) {
     uint8_t glyph[8];
     uint32_t cp = nextCp(&p);
-    if (cp < 0x20) continue;
+    if (cp < 0x20 || invisibleCp(cp)) continue;
     glyphFor(cp, glyph);
     for (int gx = 0; gx < 8; gx++) {
       uint8_t rgb[3];
@@ -469,6 +483,7 @@ bool loadSlot(uint8_t n) {
     if (cols > MAX_COLS) cols = MAX_COLS;
     content.cols = cols;
     f.read((uint8_t*)content.px, cols * 24);
+    contentChanged();
   } else { f.close(); return false; }
   f.close();
   currentSlot = n;
@@ -551,18 +566,28 @@ void clearOwner() {
 // 공장 기본 메시지 시딩: 이 펌웨어를 처음 켠 기기에서 딱 한 번, 슬롯 1~3에
 // [소유자이름 / Hello world! / 그동안 감사했습니다]를 저장한다.
 // /seeded 마커를 남기므로 사용자가 지우거나 고친 메시지는 다시 살아나지 않는다.
+// 연말 선물판(2026-11): 글씨 없이 크리스마스 아이콘만. 퇴사선물판(/seeded)으로 이미 채워진
+// 보드도 이 펌웨어를 처음 켤 때 한 번 슬롯을 전부 비우고 아래 내용으로 바꾼다 (/seeded_xmas)
+static const char* const XMAS_SLOTS[] = {
+  "🎄⭐🎄",
+  "❄⛄❄",
+  "🎁🔔🎁",
+  "🕯✨🕯",
+  "🎄🎁⛄🔔🧦❄",
+};
 void seedDefaultSlots() {
   File f(InternalFS);
-  if (f.open("/seeded", FILE_O_READ)) { f.close(); return; }
-  if (usedSlots() == 0) {
-    const char* color = ownerRec.valid ? ownerRec.color : DEFAULT_OWNER_COLOR;
-    saveSlotText(1, color, ownerRec.valid ? ownerRec.name : DEFAULT_OWNER_NAME);
-    saveSlotText(2, color, "Hello world!");
-    saveSlotText(3, color, "그동안 감사했습니다");
-    Serial.println("[seed] default slots 1-3 written");
-    Serial.flush();
-  }
-  if (f.open("/seeded", FILE_O_WRITE)) { f.write('1'); f.close(); }
+  if (f.open("/seeded_xmas", FILE_O_READ)) { f.close(); return; }
+  char path[8];
+  for (uint8_t n = 1; n <= MAX_SLOTS; n++) { slotPath(path, n); InternalFS.remove(path); }
+  const char* color = ownerRec.valid ? ownerRec.color : DEFAULT_OWNER_COLOR;
+  for (uint8_t i = 0; i < sizeof(XMAS_SLOTS) / sizeof(XMAS_SLOTS[0]); i++)
+    saveSlotText(i + 1, color, XMAS_SLOTS[i]);
+  cfg.startSlot = 1;
+  cfgDirtyAt = millis();
+  Serial.println("[seed] christmas slots written");
+  Serial.flush();
+  if (f.open("/seeded_xmas", FILE_O_WRITE)) { f.write('1'); f.close(); }
 }
 
 void saveConfig() {
@@ -573,6 +598,7 @@ void saveConfig() {
 void loadConfig() {
   File f(InternalFS);
   if (f.open("/cfg", FILE_O_READ)) { f.read((uint8_t*)&cfg, sizeof(cfg)); f.close(); }
+  if (cfg.twoway > 1) cfg.twoway = 0;
 }
 #endif  // USE_FS
 
@@ -853,6 +879,8 @@ void handleLine(char* line) {
       cfg.speedUs = atoi(val) * 1000;
     } else if (strcmp(what, "FLIP") == 0) {
       cfg.flip = atoi(val) ? 1 : 0;
+    } else if (strcmp(what, "ONEWAY") == 0) {
+      cfg.twoway = atoi(val) ? 0 : 1;   // SET ONEWAY 1 = 한방향(기본), 0 = 양방향
     } else if (strcmp(what, "SWING") == 0) {
       cfg.swingDps = constrain(atoi(val), 30, 250);   // 낮을수록 예민 (기본 70)
     } else { reply("ERR 1 unknown key"); return; }
@@ -931,6 +959,8 @@ struct Swing {
   uint32_t lastActiveMs;
   bool strokePending;   // 반전 감지됨 → 이번 스트로크에 한 번 그릴 것
 } sw = { false, -1, 0, 0, 0, 300, 0, false };
+uint32_t dirStrokeMs[2] = { 300, 300 };   // 방향별 스트로크 길이 [0]=-방향 [1]=+방향
+                                          // (왕복 속도가 다르다 — 한방향은 그리는 쪽 길이만 써야 함)
 int8_t povDir = 1;           // 수동(연속) 잔상용 실시간 방향 — 약한 스윙에서도 추적
 uint32_t lastMotionMs = 0;   // 마지막으로 회전 움직임(>60dps)이 있던 시각
 uint32_t lastStillMs = 0;    // 마지막으로 "정지 상태"가 확인된 시각 (탭 게이트용 — 탭 자체의
@@ -981,12 +1011,65 @@ void imuTick() {
   if (d != 0 && d != sw.dir) {
     uint32_t now = millis();
     uint32_t dt = now - sw.lastRevMs;
-    if (dt > 80 && dt < 2500) sw.strokeMs = dt;   // 느린 스윙까지 허용 (말도 안 되는 값만 버림)
+    if (dt > 80 && dt < 2500) {                   // 느린 스윙까지 허용 (말도 안 되는 값만 버림)
+      sw.strokeMs = dt;
+      dirStrokeMs[sw.dir > 0] = dt;               // 방금 끝난 스트로크(방향 sw.dir)의 길이
+    }
     sw.lastRevMs = now;
     sw.dir = d;
     sw.strokePending = true;
   }
 #endif
+}
+
+// 한방향 모드: 방향이 바뀌면 프레임을 중단하므로, 고정 간격(SET SPEED)으로는 글자가 한
+// 스트로크보다 길면 앞에 그린 일부만 남는다 (10/15 실측: "안녕하세요" 중 "요"만 보임).
+// 직전 스트로크 시간의 75% 안에 문장 전체가 들어가도록 간격 상한을 둔다
+// 한방향에서 그릴 스트로크: 양방향 공식 rev = (dir<0) != flip 이 false가 되는 쪽 →
+// 첫 글자("안")부터 그려진다. FLIP은 여기서 "어느 스트로크에 그릴지"를 뒤집는다
+int8_t onewayDir() { return cfg.flip ? -1 : 1; }
+
+uint32_t drawStrokeMs() { return dirStrokeMs[onewayDir() > 0]; }
+
+uint32_t fitColUs(uint32_t colUs, uint16_t cols) {
+  if (cfg.twoway || !sw.swinging || cols == 0) return colUs;
+  // 55%: 손은 스트로크 끝에서 감속한다 — 그 구간에 찍힌 글자는 뭉개져 안 보인다
+  // (10/28 실측: 75%일 때 "안녕하세요" 중 "안녕하"까지만 보임)
+  uint32_t maxUs = drawStrokeMs() * 550 / cols;
+  if (maxUs < 300) maxUs = 300;
+  return colUs > maxUs ? maxUs : colUs;
+}
+
+// 한방향: 손은 스트로크 양 끝에서 느리다(시작=가속, 끝=감속) — 거기 찍힌 글자는 뭉개진다.
+// 문장이 스트로크 한가운데(가장 빠른 구간)에 오도록 시작을 늦춘다
+// (10/28 실측: 바로 시작하면 "안"이 안 보이고 "녕"이 흐림). 대기 중 방향이 바뀌면 false
+bool centerInStroke(int8_t fdir, uint32_t colUs, uint16_t cols) {
+  if (cfg.twoway || !sw.swinging) return true;
+  uint32_t textUs = (uint32_t)cols * colUs;
+  uint32_t strokeUs = drawStrokeMs() * 1000;
+  if (strokeUs <= textUs) return true;
+  uint32_t startMs = sw.lastRevMs + (strokeUs - textUs) / 2000;
+  while ((int32_t)(startMs - millis()) > 0) {
+    pollBle();
+    imuTick();
+    if (sw.dir != fdir || !sw.swinging) return false;
+    delayMicroseconds(200);
+  }
+  return true;
+}
+
+// 이번 스윙에 그릴 범위 [c0, c0+n). 짧은 문장(5글자 이하)·양방향은 통째로
+void pageRange(uint16_t& c0, uint16_t& n) {
+  if (cfg.twoway || content.cols <= PAGE_COLS + 9) { c0 = 0; n = content.cols; return; }
+  uint16_t pages = (content.cols + PAGE_COLS - 1) / PAGE_COLS;
+  if (povPage >= pages) povPage = 0;
+  c0 = povPage * PAGE_COLS;
+  n = min((uint16_t)PAGE_COLS, (uint16_t)(content.cols - c0));
+}
+void pageAdvance() {
+  if (cfg.twoway || content.cols <= PAGE_COLS + 9) return;
+  uint16_t pages = (content.cols + PAGE_COLS - 1) / PAGE_COLS;
+  if (++povPage >= pages) { povPage = 0; povRest = true; }
 }
 
 bool isSwinging() { return sw.swinging; }
@@ -1061,10 +1144,9 @@ void oledBusTake() {
   Wire.begin();
   Wire.setClock(400000);
 }
-void oledBusRelease() {
-  Wire.end();
+// D4/D5를 LED 출력으로 복귀 (고구동 포함)
+void ledReclaimI2cPins() {
 #if LED_TYPE == 3
-  // D4/D5를 LED 출력으로 복귀 (고구동 포함)
   for (int y = 0; y < NUM_LEDS; y++) {
     if (LED_PINS[y] == 4 || LED_PINS[y] == 5) {
       pinMode(LED_PINS[y], OUTPUT);
@@ -1075,7 +1157,28 @@ void oledBusRelease() {
 #endif
 }
 
+void oledBusRelease() {
+  Wire.end();
+  ledReclaimI2cPins();
+}
+
+// nRF52 Wire(TWIM)에는 타임아웃이 없다 — SDA/SCL이 LOW로 눌려 있으면(풀업 없음·단락·
+// OLED 고장) endTransmission()이 영원히 기다려 부팅이 거기서 멈춘다 (2026-10-02 실사례:
+// BLE 광고 전이라 검색 불가 + 비콘 미점멸). 정상 버스는 풀업 때문에 유휴 시 둘 다 HIGH다
+bool i2cBusIdle() {
+  pinMode(PIN_WIRE_SDA, INPUT);
+  pinMode(PIN_WIRE_SCL, INPUT);
+  delayMicroseconds(50);
+  bool sda = digitalRead(PIN_WIRE_SDA), scl = digitalRead(PIN_WIRE_SCL);
+  if (!(sda && scl)) {
+    Serial.printf("OLED: I2C bus not idle (SDA=%d SCL=%d) - skip\n", sda, scl);
+    return false;
+  }
+  return true;
+}
+
 bool oledInit() {
+  if (!i2cBusIdle()) { ledReclaimI2cPins(); return false; }
   oledBusTake();
   Wire.beginTransmission(0x3C);
   if (Wire.endTransmission() != 0) { oledBusRelease(); return false; }   // 없음
@@ -1531,16 +1634,11 @@ void setup() {
   tapEngineInit();   // 하드웨어 더블탭 엔진 설정
 #endif
   setupBle();   // 내부에서 findOwner() 까지 수행한다 (광고 이름에 필요)
-  seedDefaultSlots();   // 최초 1회: 기본 메시지 3종을 슬롯에 (owner 확정 후여야 함)
-  if (ownerRec.valid) {
-    // 부팅 크레딧: 첫 스윙에 주인 이름이 뜬다. 버튼/BLE 조작 시 일반 콘텐츠로 전환
-    char credit[80];
-    snprintf(credit, sizeof(credit), "%s의 선물 %s", ownerRec.name, ownerRec.serial);
+  seedDefaultSlots();   // 최초 1회: 크리스마스 아이콘 슬롯 (owner 확정 후여야 함)
+  // 부팅 직후 첫 스윙부터 시작 슬롯을 보여준다 (연말판: 이름 글씨 크레딧 없음)
+  if (!loadSlot(cfg.startSlot)) {
     ColorSpec cs; cs.type = ColorSpec::RAINBOW;
-    renderText(credit, cs);
-  } else if (!loadSlot(cfg.startSlot)) {
-    ColorSpec cs; cs.type = ColorSpec::RAINBOW;
-    renderText("HELLO", cs);   // 미등록 보드 + 빈 슬롯일 때 기본 콘텐츠
+    renderText("🎄⭐🎄", cs);   // 슬롯이 다 지워졌을 때의 기본 콘텐츠
   }
 #if USE_OLED
   // 부팅 첫 화면은 모드와 무관하게 무조건 그린다 (아직 LED 토글 전이라 항상 안전).
@@ -1637,11 +1735,24 @@ void loop() {
     //  - 방향: 스트로크 단위로 안정된 sw.dir 우선 (왕복 양쪽에서 바로 보이게)
     //  - 방향이 바뀌면 프레임 즉시 중단 → 반쯤 반전된 얼룩 방지, 새 방향으로 재시작
     //  - 문장 사이 빈 틈(문장 폭의 1/3) → 반복 출력이 겹쳐 보이는 것 방지
-    uint32_t colUs = cfg.speedUs ? cfg.speedUs : swingPeriodUs() / content.cols;
+    uint16_t c0, n;
+    pageRange(c0, n);
+    uint32_t colUs = fitColUs(cfg.speedUs ? cfg.speedUs : swingPeriodUs() / content.cols, n);
     int8_t fdir = sw.swinging ? sw.dir : povDir;
-    bool rev = (fdir < 0) != (cfg.flip != 0);
-    for (uint16_t c = 0; c < content.cols; c++) {
-      outputColumn(rev ? content.cols - 1 - c : c);
+    if (!cfg.twoway) {
+      // 한방향: 첫 글자부터 순서대로 그려지는(rev=false) 스트로크가 "시작될 때"만 한 번 그린다.
+      // 반대 스트로크는 소등 대기 → 속도·감지 지연과 무관하게 거울 글자 없음
+      static int8_t lastDir = 0;
+      bool edge = (fdir == onewayDir() && lastDir != onewayDir());
+      lastDir = fdir;
+      if (!edge) { ledsOff(); delay(1); imuTick(); return; }
+      if (povRest) { povRest = false; ledsOff(); return; }   // 문장 끝 쉼표 스윙
+    }
+    bool rev = cfg.twoway ? ((fdir < 0) != (cfg.flip != 0)) : false;
+    if (!centerInStroke(fdir, colUs, n)) { ledsOff(); return; }
+    uint16_t c;
+    for (c = 0; c < n; c++) {
+      outputColumn(rev ? content.cols - 1 - c : c0 + c);
       if (colUs >= 1000) delay(colUs / 1000);          // ms 단위는 RTOS 양보(yield)하는 delay로
       delayMicroseconds(colUs % 1000);
       pollBle();
@@ -1652,8 +1763,12 @@ void loop() {
       }
     }
     ledsOff();
-    // 문장 사이 빈 틈 (콘텐츠 폭의 1/3, 8~40컬럼 분량)
-    uint16_t gapCols = constrain(content.cols / 3, 8, 40);
+    Serial.printf("[pov] p%u %u/%u cols colUs=%lu draw=%lums back=%lums\n", povPage, c, n,
+                  (unsigned long)colUs, (unsigned long)drawStrokeMs(),
+                  (unsigned long)dirStrokeMs[onewayDir() < 0]);
+    if (c == n) pageAdvance();   // 다 그렸을 때만 다음 페이지 (끊겼으면 같은 페이지 다시)
+    // 문장 사이 빈 틈 (콘텐츠 폭의 1/3, 8~40컬럼 분량). 한방향은 다음 스트로크까지 어차피 대기
+    uint16_t gapCols = cfg.twoway ? constrain(content.cols / 3, 8, 40) : 0;
     for (uint16_t gc = 0; gc < gapCols; gc++) {
       if (colUs >= 1000) delay(colUs / 1000);
       delayMicroseconds(colUs % 1000);
@@ -1666,19 +1781,31 @@ void loop() {
       sw.strokePending = false;
       // 속도 슬라이더(SET SPEED)가 설정돼 있으면 그 고정 간격을 쓴다 (실측: 2~8ms가 최적).
       // 0(자동)일 때만 스트로크 길이에 비례해 계산
+      uint16_t c0, n;
+      pageRange(c0, n);
       uint32_t colUs = cfg.speedUs ? cfg.speedUs
-                                   : (uint32_t)sw.strokeMs * 700 / content.cols;
-      colUs = constrain(colUs, 200, 30000);
-      // 스트로크 방향에 따라 자동 반전. cfg.flip은 기준(어느 쪽이 정방향인지) 뒤집기
-      bool rev = (sw.dir < 0) != (cfg.flip != 0);
-      for (uint16_t c = 0; c < content.cols; c++) {
-        outputColumn(rev ? content.cols - 1 - c : c);
+                                   : (uint32_t)sw.strokeMs * 700 / n;
+      colUs = constrain(fitColUs(colUs, n), 200, 30000);
+      // 양방향: 스트로크 방향에 따라 자동 반전. 한방향: +방향 스트로크만, rev는 FLIP으로만
+      if (!cfg.twoway && sw.dir != onewayDir()) { ledsOff(); return; }
+      if (!cfg.twoway && povRest) { povRest = false; ledsOff(); return; }   // 문장 끝 쉼표 스윙
+      int8_t fdir = sw.dir;
+      bool rev = cfg.twoway ? ((fdir < 0) != (cfg.flip != 0)) : false;
+      if (!centerInStroke(fdir, colUs, n)) { ledsOff(); return; }
+      uint16_t c;
+      for (c = 0; c < n; c++) {
+        outputColumn(rev ? content.cols - 1 - c : c0 + c);
         if (colUs >= 1000) delay(colUs / 1000);
         delayMicroseconds(colUs % 1000);
         pollBle();
         imuTick();   // 그리는 중에도 다음 반전을 놓치지 않게
+        if (sw.dir != fdir || !sw.swinging) break;   // 스트로크가 끝남 → 넘쳐서 거울로 그리지 않게 중단
       }
       ledsOff();
+      Serial.printf("[pov] p%u %u/%u cols colUs=%lu draw=%lums back=%lums\n", povPage, c, n,
+                    (unsigned long)colUs, (unsigned long)drawStrokeMs(),
+                    (unsigned long)dirStrokeMs[onewayDir() < 0]);
+      if (c == n) pageAdvance();   // 다 그렸을 때만 다음 페이지 (끊겼으면 같은 페이지 다시)
     } else {
       delay(1);   // 다음 반전 대기 (IMU 샘플링은 loop 상단에서 계속)
     }

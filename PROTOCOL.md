@@ -105,6 +105,7 @@ Nordic UART Service(NUS) 사용. BLE 상에 양방향 시리얼 통로를 만든
 | `SET BRIGHT <0~100>` | 밝기(%) |
 | `SET MODE <auto\|pov\|idle>` | auto: 스윙 감지로 POV/대기 자동 전환(기본), pov/idle: 강제 |
 | `SET SPEED <ms>` | 컬럼 간격 수동 오버라이드 (0 = 가속도센서 자동) |
+| `SET ONEWAY <1\|0>` | 1 = 한방향(기본): 한쪽 스트로크에서만 그림, 거울 글자 없음 / 0 = 왕복 양쪽 |
 
 설정은 플래시에 저장되어 재부팅 후 유지된다.
 

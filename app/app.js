@@ -292,13 +292,16 @@ function glyphFor(cp) {
   return g;
 }
 
+// 이모지 뒤 보이지 않는 수식 문자(❄️ ⛄️ ❤️의 FE0F 등) — 펌웨어 invisibleCp()와 동일
+const invisibleCp = (cp) => cp === 0xFE0F || cp === 0xFE0E || cp === 0x200D;
+
 // 펌웨어 renderText()와 동일: 글자당 8컬럼 + 간격 1컬럼, MAX_COLS에서 잘림
 function textToColumns(text) {
   const cols = [];
   let truncated = false;
   for (const ch of text) {
     const cp = ch.codePointAt(0);
-    if (cp < 0x20) continue;
+    if (cp < 0x20 || invisibleCp(cp)) continue;
     if (cols.length >= MAX_COLS - 9) { truncated = true; break; }
     const g = glyphFor(cp);
     for (let gx = 0; gx < 8; gx++) cols.push(g[gx]);
@@ -310,15 +313,15 @@ function textToColumns(text) {
 // 색 보간에 쓰는 전체 폭도 펌웨어와 같은 방식으로 계산
 function colorWidth(text) {
   let total = 0;
-  for (const _ of text) {
+  for (const ch of text) {
     if (total >= MAX_COLS) break;
-    total += 9;
+    if (!invisibleCp(ch.codePointAt(0))) total += 9;
   }
   return total || 9;
 }
 
 function renderPreview() {
-  const text = getSendText() || "안녕";
+  const text = getSendText() || "🎄";
   // 단색 완드는 기기가 알려준 LED 개수만큼만 (bit0부터). RGB 완드는 8행 전체
   const H = state.mono ? state.ledCount : 8;
   const { cols, truncated } = textToColumns(text);
@@ -458,25 +461,17 @@ $("colorRow").addEventListener("click", (e) => {
 });
 document.querySelector('.swatch[data-color="FF4FA0"]').classList.add("on");
 
-// contenteditable 입력창 헬퍼: 텍스트 읽기/쓰기 (줄바꿈은 공백으로)
+// 문구 = 아이콘 버튼으로만 쌓는다 (글자 입력 없음). 표시칸은 읽기 전용
+const MAX_ICONS = 12;
+let sendIcons = [];
 function getSendText() {
-  return $("sendText").innerText.replace(/\n/g, " ").trim();
+  return sendIcons.join("");
 }
-function setSendText(t) {
-  $("sendText").textContent = t;
+function setSendIcons(arr) {
+  sendIcons = arr.slice(0, MAX_ICONS);
+  $("sendText").textContent = sendIcons.join("");
   renderPreview();
 }
-
-$("sendText").addEventListener("input", () => {
-  // 최대 60자 제한 (textarea maxlength 대체)
-  const el = $("sendText");
-  if (el.textContent.length > 60) el.textContent = el.textContent.slice(0, 60);
-  renderPreview();
-});
-// Enter = 입력 종료 (줄바꿈 없는 한 줄 입력)
-$("sendText").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") { e.preventDefault(); $("sendText").blur(); }
-});
 
 // 키보드가 올라오면(특히 iOS: 주소창·북마크바까지 같이 떠서 화면을 다 먹는다)
 // 입력창을 화면 맨 위로 끌어올려 미리보기·기호 버튼이 키보드 위에 보이게 한다
@@ -538,15 +533,13 @@ if (window.visualViewport) window.visualViewport.addEventListener("resize", () =
   kbChanged(window.visualViewport.height < layoutH * 0.75);
 });
 
-// 기호 키보드: 커서 위치에 삽입 (폰 자판에 없는 ♥★♪ 등)
+// 아이콘 키보드: 누르면 뒤에 하나 붙는다. ⌫ = 하나 지우기, 비우기 = 전부
 document.querySelectorAll("#symRow .sym").forEach((b) => {
-  b.addEventListener("mousedown", (e) => e.preventDefault());  // 입력창 포커스 유지
   b.addEventListener("click", (e) => {
     e.preventDefault();
-    const el = $("sendText");
-    if (el.textContent.length >= 60) return;
-    el.focus();
-    document.execCommand("insertText", false, b.textContent);
+    if (b.dataset.act === "back") setSendIcons(sendIcons.slice(0, -1));
+    else if (b.dataset.act === "clear") setSendIcons([]);
+    else if (sendIcons.length < MAX_ICONS) setSendIcons([...sendIcons, b.textContent]);
   });
 });
 $("gradA").addEventListener("input", renderPreview);
@@ -560,13 +553,13 @@ $("btnShow").onclick = () => {
 
 $("btnAddPreset").onclick = () => {
   const text = getSendText();
-  if (!text) { alert("먼저 문구를 입력하세요"); return; }
+  if (!text) { alert("먼저 아이콘을 골라 주세요"); return; }
   setPresets([...getPresets(), { color: currentColorSpec(), text }]);
 };
 
 $("btnSaveNew").onclick = () => {
   const text = getSendText();
-  if (!text) { alert("보내기 탭에서 문구를 먼저 입력하세요"); return; }
+  if (!text) { alert("보내기 탭에서 아이콘을 먼저 골라 주세요"); return; }
   const used = new Set(state.slots.map((s) => s.n));
   let n = 1;
   while (used.has(n) && n <= 12) n++;

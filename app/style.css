@@ -78,7 +78,8 @@ textarea, .editbox {
   font-family: inherit;
 }
 textarea:focus, .editbox:focus { outline: none; border-color: var(--violet); }
-.editbox { min-height: 3.2em; word-break: break-all; -webkit-user-modify: read-write-plaintext-only; }
+.editbox { min-height: 3.2em; word-break: break-all; font-size: 24px; letter-spacing: 2px; }
+.sym.sym-act { color: var(--text-dim); font-size: 14px; width: auto; padding: 0 12px; }
 .editbox:empty::before { content: attr(data-ph); color: var(--text-dim); pointer-events: none; }
 
 .sym-row { display: flex; gap: 6px; flex-wrap: wrap; }
