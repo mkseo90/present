@@ -36,10 +36,15 @@ Nordic UART Service(NUS) 사용. BLE 상에 양방향 시리얼 통로를 만든
 
 | 상태 | 광고 이름 |
 |------|-----------|
-| 주인 주입됨 (§3.2.1) | `<주인이름>의 LED` (예: `민경의 LED`) |
-| 미주입 (새 보드) | `POV-STICK` |
+| 이름 저장됨 (`SETNAME`/`SETOWNER`) | `<이름>의 LED` (예: `지선의 LED`) |
+| 이름 없음, 기기 색 태그 있음 | `<태그> LED` (예: `GREEN LED`, `RED LED`) |
+| 둘 다 없음 (새 보드) | `POV-STICK` |
 
-- 광고 데이터는 부팅 시 구성되므로 `SETOWNER` 직후가 아니라 **재부팅 후에 새 이름으로 보인다**
+- 기기 색 태그는 펌웨어의 MAC→태그 표(`TAGS[]`)로 정해진다 (플래시를 지워도 유지)
+- 태그가 있으면 광고에 **태그 UUID(16비트)**를 함께 싣는다: FNV-1a(태그) → `0xA000 | 하위 12비트`
+  (GREEN = `0xA35C`, RED = `0xA7FC`). 앱은 `?led=<태그>` 주소로 열렸을 때 이 UUID로
+  기기 선택창을 그 완드 하나로 좁힌다 (안내서 QR)
+- `SETNAME`은 광고 이름을 바로 바꾼다. `SETOWNER`는 **재부팅 후에 새 이름으로 보인다**
 - 이름은 **스캔 응답** AD 필드에 들어간다. AD 타입/길이 2바이트를 제외한 29바이트가
   한계이며, 넘치면 UTF-8 문자 경계를 지키며 잘린다
 - **기기를 이름으로 찾지 말 것.** 앱은 서비스 UUID로 필터링하고
@@ -89,6 +94,7 @@ Nordic UART Service(NUS) 사용. BLE 상에 양방향 시리얼 통로를 만든
 |------|------|
 | `SETOWNER <이름> <시리얼> <색>` | 주입. 예) `SETOWNER 민경 No.001/001 00FF66` |
 | `CLROWNER` | 주입값 삭제 |
+| `SETNAME <이름>` / `SETNAME -` | 이름만 저장/삭제 (공백 없이, 21바이트까지). 시리얼·색 유지, 광고 이름 즉시 반영. 응답 `OK SETNAME name=<광고 이름>` |
 | `CLRBOND` | 페어링 본딩 정보 전체 삭제 (연결이 계속 실패할 때 복구용 — 폰에서도 기기 삭제 필요) |
 
 - 세 인자 모두 **공백을 포함할 수 없다** (INFO 응답이 공백으로 토큰을 나누므로)
@@ -115,7 +121,7 @@ Nordic UART Service(NUS) 사용. BLE 상에 양방향 시리얼 통로를 만든
 |------|---------|
 | `PING` | `PONG` |
 | `DFU <PIN>` | (v0.0.2에서 보류 — 실기기 검증 후 재도입 예정) |
-| `INFO` | `INFO fw=0.0.2 slots=12 used=5 bat=87 mode=auto bright=80 owner=주인공 serial=No.001/001 mac=AA:BB:... color=00FF66 leds=7` |
+| `INFO` | `INFO fw=0.0.2 slots=12 used=5 bat=87 mode=auto bright=80 owner=주인공 serial=No.001/001 mac=AA:BB:... color=00FF66 leds=7 tag=GREEN` (owner = 저장된 이름, 없으면 `-` / tag = 기기 색, 없으면 `-`) |
 
 ## 3.5 하드웨어 브링업 (앱은 사용하지 않음)
 

@@ -100,12 +100,38 @@ uint32_t pairReqAt = 0;   // 연결 후 이 시각에 페어링 요청 (0=예약
 #  define HAS_SECRETS 0
 #endif
 
-// 주인 미주입 시의 기본 소유자 (SETOWNER로 언제든 덮어씀)
-#define DEFAULT_OWNER_NAME   "USER"
+// 주인 미주입 시의 기본값. 이름은 비워 둔다 → 광고 이름이 "<기기 색> LED"
+// (사용자가 앱 설정에서 이름을 저장하면 "<이름>의 LED")
+#define DEFAULT_OWNER_NAME   ""
 #define DEFAULT_OWNER_SERIAL "No.000/000"
 #define DEFAULT_OWNER_COLOR  "00FF66"
 
 char myMac[18] = "?";
+
+// ---------------- 기기 색(태그) ----------------
+// 선물 완드는 LED 색으로 구분한다 (GREEN / RED). 보드 MAC으로 정해지므로 플래시를
+// 지워도 바뀌지 않는다. 표에 없는 보드는 태그 없음 → 이름 미설정 시 "POV-STICK".
+struct TagRec { const char* mac; const char* tag; const char* color; };
+static const TagRec TAGS[] = {
+  { "D8:75:48:50:ED:12", "GREEN", "00FF66" },
+  { "C4:07:5A:33:69:C9", "RED",   "FF3030" },
+};
+const char* myTag = "";       // "" = 태그 없음
+const char* myTagColor = "";
+
+// 태그 → 광고에 싣는 16비트 UUID. 앱의 QR 주소(?led=GREEN)가 이 값으로 기기 선택창을
+// 그 완드 하나로 좁힌다 (이름은 사용자가 바꾸므로 이름으로는 거를 수 없다).
+// 앱 tagUuid16()과 같은 식: FNV-1a 16비트 → 0xA000 | 하위 12비트
+uint16_t tagUuid16(const char* tag) {
+  uint32_t h = 2166136261u;
+  for (const char* p = tag; *p; p++) { h ^= (uint8_t)*p; h *= 16777619u; }
+  return 0xA000 | (h & 0x0FFF);
+}
+
+void findTag() {
+  for (uint8_t i = 0; i < sizeof(TAGS) / sizeof(TAGS[0]); i++)
+    if (strcasecmp(TAGS[i].mac, myMac) == 0) { myTag = TAGS[i].tag; myTagColor = TAGS[i].color; return; }
+}
 
 // 런타임 주인 정보. INFO 응답과 부팅 크레딧이 이걸 본다
 struct OwnerRec {
@@ -157,6 +183,7 @@ void findOwner() {
            m[5], m[4], m[3], m[2], m[1], m[0]);
   Serial.print("MAC: "); Serial.println(myMac);
   Serial.flush();
+  findTag();
 
   // 1순위: 기기에 주입된 정보
   if (loadOwner()) {
@@ -175,7 +202,7 @@ void findOwner() {
     }
   }
 #endif
-  // 3순위: 기본값 — 광고 이름은 "USER의 LED", INFO owner=USER
+  // 3순위: 기본값 — 이름 없음, 광고 이름은 "<기기 색> LED"
   setOwnerRec(DEFAULT_OWNER_NAME, DEFAULT_OWNER_SERIAL, DEFAULT_OWNER_COLOR);
   Serial.println("owner: default (SETOWNER 로 주입 가능)");
   Serial.flush();
@@ -183,8 +210,9 @@ void findOwner() {
 
 // ---------------- 광고 이름 ----------------
 // 완드를 여러 개 동시에 켰을 때 기기 선택창에서 구분되도록 주인 이름을 쓴다.
-//   주인 주입됨  -> "<이름>의 LED"
-//   미주입       -> "POV-STICK" (공장 기본값 — 새 보드도 항상 찾을 수 있게)
+//   이름 저장됨        -> "<이름>의 LED"
+//   이름 없음, 태그 있음 -> "<태그> LED" (예: GREEN LED)
+//   둘 다 없음          -> "POV-STICK" (공장 기본값 — 새 보드도 항상 찾을 수 있게)
 //
 // 이름은 스캔 응답 AD 필드(31바이트)에 들어간다. AD 타입/길이 2바이트를 빼면
 // 29바이트가 한계이므로 넘치면 자르되, UTF-8 문자 중간에서 자르지 않는다.
@@ -193,7 +221,8 @@ char bleName[BLE_NAME_MAX + 1] = "POV-STICK";
 
 void composeBleName() {
   if (!ownerRec.valid || !ownerRec.name[0]) {
-    snprintf(bleName, sizeof(bleName), "POV-STICK");
+    if (myTag[0]) snprintf(bleName, sizeof(bleName), "%s LED", myTag);
+    else snprintf(bleName, sizeof(bleName), "POV-STICK");
     return;
   }
   const char* suffix = "의 LED";
@@ -207,6 +236,37 @@ void composeBleName() {
     while (n > 0 && ((uint8_t)ownerRec.name[n] & 0xC0) == 0x80) n--;
   }
   snprintf(bleName, sizeof(bleName), "%.*s%s", (int)n, ownerRec.name, suffix);
+}
+// 이름 저장 시 이름의 최대 바이트 수 ("의 LED" 접미사를 뺀 나머지)
+#define OWNER_NAME_MAX (BLE_NAME_MAX - 8)
+
+// 앱 미리보기용 LED 색: 태그가 있으면 태그 색(실제 LED 색), 없으면 주입된 색
+const char* effectiveColor() {
+  if (myTagColor[0]) return myTagColor;
+  return ownerRec.valid ? ownerRec.color : DEFAULT_OWNER_COLOR;
+}
+
+// 광고 데이터: 플래그 + TX파워 + NUS(128비트) + 태그 UUID(16비트) = 28바이트 (한도 31).
+// 이름은 스캔 응답에. 실행 중 이름이 바뀌면 다시 불러 광고를 새 이름으로 바꾼다
+void setupAdvData() {
+  bool wasRunning = Bluefruit.Advertising.isRunning();
+  if (wasRunning) Bluefruit.Advertising.stop();
+  Bluefruit.Advertising.clearData();
+  Bluefruit.ScanResponse.clearData();
+  Bluefruit.Advertising.addFlags(BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE);
+  Bluefruit.Advertising.addTxPower();
+  Bluefruit.Advertising.addService(bleuart);
+  if (myTag[0]) Bluefruit.Advertising.addUuid(BLEUuid(tagUuid16(myTag)));
+  Bluefruit.ScanResponse.addName();
+  if (wasRunning) Bluefruit.Advertising.start(0);
+}
+
+// 이름 변경을 바로 반영 (GAP 이름 + 광고). 연결 중이면 끊긴 뒤 새 이름으로 광고된다
+void applyBleName() {
+  composeBleName();
+  Bluefruit.setName(bleName);
+  setupAdvData();
+  Serial.print("BLE name: "); Serial.println(bleName);
 }
 
 // ---------------- 상태 ----------------
@@ -552,7 +612,7 @@ bool loadOwner() {
     if (*p == '\n') { *p = 0; line[li++] = p + 1; }
   }
   for (; *p; p++) if (*p == '\n') { *p = 0; break; }   // 세 번째 줄 종료
-  if (li < 3 || !line[0][0]) return false;
+  if (li < 3) return false;   // 이름 줄은 비어 있어도 된다 (= 이름 지움)
 
   setOwnerRec(line[0], line[1], line[2][0] ? line[2] : "-");
   return true;
@@ -580,7 +640,7 @@ void seedDefaultSlots() {
   if (f.open("/seeded_xmas", FILE_O_READ)) { f.close(); return; }
   char path[8];
   for (uint8_t n = 1; n <= MAX_SLOTS; n++) { slotPath(path, n); InternalFS.remove(path); }
-  const char* color = ownerRec.valid ? ownerRec.color : DEFAULT_OWNER_COLOR;
+  const char* color = effectiveColor();
   for (uint8_t i = 0; i < sizeof(XMAS_SLOTS) / sizeof(XMAS_SLOTS[0]); i++)
     saveSlotText(i + 1, color, XMAS_SLOTS[i]);
   cfg.startSlot = 1;
@@ -677,11 +737,12 @@ void handleLine(char* line) {
     const char* m = cfg.mode == MODE_AUTO ? "auto" : cfg.mode == MODE_POV ? "pov" : "idle";
     // color/leds: 단색 완드의 실제 하드웨어를 앱에 알려 미리보기를 맞추기 위한 필드.
     // 미등록 보드는 color=- 로 나가고 앱이 기본값으로 대체한다
-    replyf("INFO fw=%s slots=%d used=%d bat=%d mode=%s bright=%d owner=%s serial=%s mac=%s color=%s leds=%d",
+    // owner = 사용자가 저장한 이름 (없으면 -), tag = 기기 색 (GREEN/RED, 없으면 -)
+    replyf("INFO fw=%s slots=%d used=%d bat=%d mode=%s bright=%d owner=%s serial=%s mac=%s color=%s leds=%d tag=%s",
            FW_VERSION, MAX_SLOTS, usedSlots(), readBattery(), m, cfg.bright,
-           ownerRec.valid ? ownerRec.name   : "-",
+           (ownerRec.valid && ownerRec.name[0]) ? ownerRec.name : "-",
            ownerRec.valid ? ownerRec.serial : "-", myMac,
-           ownerRec.valid ? ownerRec.color  : "-", NUM_LEDS);
+           effectiveColor(), NUM_LEDS, myTag[0] ? myTag : "-");
     return;
   }
 
@@ -793,6 +854,24 @@ void handleLine(char* line) {
     if (!saveOwner(nm, sr, co)) { reply("ERR 3 storage unavailable"); return; }
     composeBleName();   // 다음 부팅부터 이 이름으로 광고한다
     replyf("OK SETOWNER name=%s reboot_to_apply", bleName);
+    return;
+  }
+
+  // 이름만 저장/삭제: SETNAME <이름> (공백 없이) / SETNAME - (지움). 앱 설정 탭이 쓴다.
+  // 시리얼·색은 그대로 두고, 광고 이름을 바로 바꾼다 ("<이름>의 LED" / "<태그> LED")
+  if (strcmp(cmd, "SETNAME") == 0) {
+    char* nm = strtok(nullptr, " ");
+    if (strtok(nullptr, " ")) { reply("ERR 2 name must not contain spaces"); return; }
+    if (!nm || strcmp(nm, "-") == 0) nm = (char*)"";
+    if (strlen(nm) > OWNER_NAME_MAX) { reply("ERR 2 name too long"); return; }
+    const char* sr = ownerRec.valid ? ownerRec.serial : DEFAULT_OWNER_SERIAL;
+    const char* co = ownerRec.valid ? ownerRec.color  : DEFAULT_OWNER_COLOR;
+    char srBuf[24], coBuf[8];   // saveOwner가 ownerRec를 덮어쓰므로 복사해 둔다
+    copyUtf8(srBuf, sizeof(srBuf), sr);
+    copyUtf8(coBuf, sizeof(coBuf), co);
+    if (!saveOwner(nm, srBuf, coBuf)) { reply("ERR 3 storage unavailable"); return; }
+    applyBleName();
+    replyf("OK SETNAME name=%s", bleName);
     return;
   }
 
@@ -1280,7 +1359,8 @@ void oledRender() {
   for (uint8_t i = 0; i < sizeof(seq); i++) oledCmd(seq[i]);
 
   memset(oledBuf, 0, sizeof(oledBuf));
-  const char* name = ownerRec.valid ? ownerRec.name : "POV WAND";
+  const char* name = (ownerRec.valid && ownerRec.name[0]) ? ownerRec.name
+                   : myTag[0] ? myTag : "POV WAND";
   int w = oledTextWidth(name, 2);
   oledText(w < 128 ? (128 - w) / 2 : 0, 1, name, 2);
   if (ownerRec.valid) {
@@ -1580,10 +1660,7 @@ void setupBle() {
   bleuart.begin();
   // setRxCallback 제거 — BLE 태스크 문맥에서 Serial 출력이 하드폴트 유발 의심.
   // 수신 확인은 loop의 pollBle/RX 로그로 충분
-  Bluefruit.Advertising.addFlags(BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE);
-  Bluefruit.Advertising.addTxPower();
-  Bluefruit.Advertising.addService(bleuart);
-  Bluefruit.ScanResponse.addName();
+  setupAdvData();
   Bluefruit.Advertising.restartOnDisconnect(true);
   Bluefruit.Advertising.setInterval(32, 244);
   Bluefruit.Advertising.setFastTimeout(30);

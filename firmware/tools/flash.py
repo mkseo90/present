@@ -56,7 +56,9 @@ NRFUTIL = find_nrfutil()
 def scan():
     app, boot = [], []
     for p in serial.tools.list_ports.comports():
-        if p.vid != SEEED_VID:
+        # 부트로더 전환 직후엔 포트 이름이 빈 채로 잠깐 잡힌다 — 그걸로 굽으면
+        # nrfutil이 아무것도 안 하고 성공(0)을 돌려줘서 "SUCCESS on " 오판이 났다
+        if p.vid != SEEED_VID or not p.device:
             continue
         (app if (p.pid or 0) & 0x8000 else boot).append(p.device)
     return app, boot

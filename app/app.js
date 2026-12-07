@@ -13,6 +13,24 @@ const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
+// ---------- 내 완드 (QR 주소의 ?led=GREEN) ----------
+// 안내서 QR이 ?led=<기기 색> 을 붙여 연다. 한 번 들어오면 기억해서(홈 화면 앱은 주소
+// 뒷부분을 버린다) 기기 선택창에 그 완드만 보이게 한다. 이름은 사용자가 바꾸므로
+// 이름이 아니라 펌웨어가 광고하는 태그 UUID로 거른다
+// 펌웨어 tagUuid16()과 같은 식: FNV-1a → 0xA000 | 하위 12비트
+function tagUuid16(tag) {
+  let h = 2166136261;
+  for (const b of enc.encode(tag)) { h ^= b; h = Math.imul(h, 16777619) >>> 0; }
+  return 0xA000 | (h & 0x0FFF);
+}
+const LED_TAG = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get("led");
+    if (q && /^[A-Za-z0-9]{1,8}$/.test(q)) localStorage.setItem("ledTag", q.toUpperCase());
+    return localStorage.getItem("ledTag") || "";
+  } catch (_) { return ""; }
+})();
+
 // ---------- 상태 ----------
 const state = {
   device: null,
@@ -45,7 +63,11 @@ const sim = {
     const reply = (s) => setTimeout(() => onLine(s), 80);
     switch (cmd) {
       case "PING": return reply("PONG");
-      case "INFO": return reply(`INFO fw=sim slots=12 used=${this.slots.length} bat=100 mode=auto bright=80 owner=주인공 serial=No.001/001 mac=SIM`);
+      case "INFO": return reply(`INFO fw=sim slots=12 used=${this.slots.length} bat=100 mode=auto bright=80 owner=${this.name || "-"} serial=No.001/001 mac=SIM tag=GREEN`);
+      case "SETNAME": {
+        this.name = args[0] && args[0] !== "-" ? args[0] : "";
+        return reply(`OK SETNAME name=${this.name ? this.name + "의 LED" : "GREEN LED"}`);
+      }
       case "SHOW": return reply("OK SHOW");
       case "SHOWSLOT": {
         const n = parseInt(args[0]);
@@ -110,6 +132,10 @@ function onLine(line) {
     state.slots.push({ n: parseInt(n), type, preview: pv.join(" ") });
   } else if (head === "OK" && rest[0] === "LIST") {
     renderSlots();
+  } else if (head === "OK" && rest[0] === "SETNAME") {
+    const nm = rest.slice(1).join(" ").replace(/^name=/, "");
+    $("infDev").textContent = nm;
+    fsToast(`저장했어요 — 이제 「${nm}」로 검색돼요`);
   } else if (head === "INFO" || (head === "OK" && rest[0] === "INFO") ) {
     // INFO fw=.. slots=.. used=.. bat=.. mode=.. bright=..
   }
@@ -126,6 +152,10 @@ function onLine(line) {
       ? `${kv.owner} (${kv.serial || ""})` : "-";
     if (kv.owner && kv.owner !== "-") {
       state.ownerName = kv.owner;
+    }
+    // 설정 탭 이름칸: 기기에 저장된 이름 (입력 중이면 건드리지 않는다)
+    if (document.activeElement !== $("nameInput")) {
+      $("nameInput").value = kv.owner && kv.owner !== "-" ? kv.owner : "";
     }
     // 기기가 알려준 실제 하드웨어 사양을 반영 (보드마다 LED 색·개수가 다르다)
     // color= 를 주지 않는 기기(미등록 보드·시뮬레이터)에 붙었을 땐 이전 기기의 색을
@@ -204,8 +234,9 @@ async function connect() {
   if (await connectKnown()) return;
   // 2) 기기 선택창
   try {
+    // QR로 들어온 경우(LED_TAG) 그 완드만 보이게 태그 UUID로 거른다
     const device = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [NUS_SERVICE] }],
+      filters: [{ services: [LED_TAG ? tagUuid16(LED_TAG) : NUS_SERVICE] }],
       optionalServices: [NUS_SERVICE],
     });
     await connectTo(device);
@@ -582,6 +613,16 @@ $("modeSeg").addEventListener("click", (e) => {
   setSegUI(b.dataset.mode);
   sendLine(`SET MODE ${b.dataset.mode}`).catch(() => {});
 });
+
+// 완드 이름 저장: 기기 광고 이름이 "<이름>의 LED"로 바뀐다. 비우고 저장 = 이름 지움
+// (기기 쪽 한도: 공백 없이 21바이트 = 한글 7자). INFO가 공백으로 나뉘므로 공백은 뺀다
+$("btnSaveName").onclick = () => {
+  const nm = $("nameInput").value.replace(/\s+/g, "");
+  if (enc.encode(nm).length > 21) { alert("이름이 너무 길어요 (한글 7자, 영문 21자까지)"); return; }
+  $("nameInput").value = nm;
+  $("nameInput").blur();
+  sendLine(`SETNAME ${nm || "-"}`).catch(() => {});
+};
 
 $("simToggle").onchange = (e) => {
   state.sim = e.target.checked;
