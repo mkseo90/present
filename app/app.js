@@ -320,8 +320,12 @@ function colorWidth(text) {
   return total || 9;
 }
 
+// 보내기(아이콘)·실험실(글자) 두 미리보기를 같이 갱신 — 색 바꾸면 둘 다 바뀌게
 function renderPreview() {
-  const text = getSendText() || "🎄";
+  drawPreview($("preview"), getSendText() || "🎄");
+  drawPreview($("labPreview"), getLabText() || "안녕");
+}
+function drawPreview(cv, text) {
   // 단색 완드는 기기가 알려준 LED 개수만큼만 (bit0부터). RGB 완드는 8행 전체
   const H = state.mono ? state.ledCount : 8;
   const { cols, truncated } = textToColumns(text);
@@ -330,7 +334,6 @@ function renderPreview() {
   // backing store를 컬럼 수에 맞춰 잡고 CSS(width:100%)가 축소하게 둔다.
   // 그래야 긴 문구도 잘리지 않고, image-rendering:pixelated로 도트가 선명하다
   const dot = 6;
-  const cv = $("preview");
   cv.width = Math.max(8, cols.length) * dot;
   cv.height = H * dot + 8;
 
@@ -348,15 +351,15 @@ function renderPreview() {
       ctx.fill();
     }
   }
-  updatePreviewLabel(truncated);
+  updatePreviewLabel(cv, truncated);
 }
 
 // 완드 색은 미리보기 도트 색으로 이미 보이므로 라벨에 따로 적지 않는다.
 // 기기 한도를 넘겨 잘릴 때만 경고를 덧붙인다
-function updatePreviewLabel(truncated) {
+function updatePreviewLabel(cv, truncated) {
   const parts = ["잔상 미리보기"];
   if (truncated) parts.push("기기 한도 초과 — 뒷부분 잘림");
-  document.querySelector(".preview-label").textContent = parts.join(" · ");
+  cv.parentElement.querySelector(".preview-label").textContent = parts.join(" · ");
 }
 function pixelColor(spec, x, w) {
   if (spec === "rainbow") return `hsl(${Math.round((x / w) * 300)} 95% 62%)`;
@@ -468,17 +471,37 @@ function getSendText() {
   return sendIcon;
 }
 
+// 실험실: 글자 직접 입력 (contenteditable, 줄바꿈은 공백으로, 최대 60자)
+function getLabText() {
+  return $("labText").innerText.replace(/\n/g, " ").trim();
+}
+$("labText").addEventListener("input", () => {
+  const el = $("labText");
+  if (el.textContent.length > 60) el.textContent = el.textContent.slice(0, 60);
+  renderPreview();
+});
+// Enter = 입력 종료 (줄바꿈 없는 한 줄 입력)
+$("labText").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); $("labText").blur(); }
+});
+$("btnLabShow").onclick = () => {
+  const text = getLabText();
+  if (!text) return;
+  sendLine(`SHOW ${currentColorSpec()} ${text}`).catch(() => {});
+};
+
 // 키보드가 올라오면(특히 iOS: 주소창·북마크바까지 같이 떠서 화면을 다 먹는다)
-// 입력창을 화면 맨 위로 끌어올려 미리보기·기호 버튼이 키보드 위에 보이게 한다
+// 입력창을 화면 맨 위로 끌어올려 미리보기가 키보드 위에 보이게 한다
 function keepEditVisible() {
-  if (document.activeElement !== $("sendText")) return;
+  if (document.activeElement !== $("labText")) return;
   setTimeout(() => {
     // 미리보기를 화면 위에 붙여서 미리보기+입력창+기호 버튼이 모두 키보드 위에 보이게.
     // (한때 이 스크롤이 북마크 바의 범인인 줄 알고 입력창 기준으로 바꿨었지만,
     //  진범은 창 스크롤이었고 main 내부 스크롤은 무관 — 미리보기 기준이 안전하다)
-    document.querySelector("#tab-send .preview-box").scrollIntoView({ block: "start", behavior: "smooth" });
+    document.querySelector("#tab-lab .preview-box").scrollIntoView({ block: "start", behavior: "smooth" });
   }, 250);
 }
+$("labText").addEventListener("focus", keepEditVisible);
 if (window.visualViewport) window.visualViewport.addEventListener("resize", keepEditVisible);
 
 // ── Bluefy 북마크 바 숨기기 ─────────────────────────────────────────

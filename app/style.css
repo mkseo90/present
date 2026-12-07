@@ -78,7 +78,7 @@ textarea, .editbox {
   font-family: inherit;
 }
 textarea:focus, .editbox:focus { outline: none; border-color: var(--violet); }
-.editbox { min-height: 3.2em; word-break: break-all; font-size: 24px; letter-spacing: 2px; }
+.editbox { min-height: 3.2em; word-break: break-all; -webkit-user-modify: read-write-plaintext-only; }
 /* 아이콘 = 주 조작: 5열 큰 버튼, 지금 표시 중인 것 강조 */
 #symRow { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
 #symRow .sym { width: auto; height: 56px; font-size: 28px; border-radius: 14px; }
