@@ -35,7 +35,6 @@ const LED_TAG = (() => {
 const state = {
   device: null,
   rxChar: null,
-  sim: false,
   color: "FF4FA0",
   // 현재 하드웨어는 단색 완드다 → 색상 선택 UI를 기본으로 숨긴다.
   // 3색 LED 완드(fw 1.0.0 이상)가 붙으면 INFO를 보고 자동으로 살아난다
@@ -53,57 +52,9 @@ function log(dir, line) {
   pre.scrollTop = pre.scrollHeight;
 }
 
-// ---------- 시뮬레이터 (가짜 기기) ----------
-const sim = {
-  slots: JSON.parse(localStorage.getItem("simSlots") || "[]"),
-  selected: 1,
-  persist() { localStorage.setItem("simSlots", JSON.stringify(this.slots)); },
-  handle(line) {
-    const [cmd, ...args] = line.split(" ");
-    const reply = (s) => setTimeout(() => onLine(s), 80);
-    switch (cmd) {
-      case "PING": return reply("PONG");
-      case "INFO": return reply(`INFO fw=sim slots=12 used=${this.slots.length} bat=100 mode=auto bright=80 owner=${this.name || "-"} serial=No.001/001 mac=SIM tag=GREEN`);
-      case "SETNAME": {
-        this.name = args[0] && args[0] !== "-" ? args[0] : "";
-        return reply(`OK SETNAME name=${this.name ? this.name + "의 LED" : "GREEN LED"}`);
-      }
-      case "SHOW": return reply("OK SHOW");
-      case "SHOWSLOT": {
-        const n = parseInt(args[0]);
-        if (!this.slots.some((s) => s.n === n)) return reply("ERR 2 empty slot");
-        return reply("OK SHOWSLOT");
-      }
-      case "SAVE": {
-        const n = parseInt(args[0]);
-        if (!(n >= 1 && n <= 12)) return reply("ERR 2 slot out of range");
-        const text = args.slice(2).join(" ");
-        this.slots = this.slots.filter((s) => s.n !== n);
-        this.slots.push({ n, type: "TXT", preview: text });
-        this.slots.sort((a, b) => a.n - b.n);
-        this.persist();
-        return reply("OK SAVE");
-      }
-      case "DEL": {
-        this.slots = this.slots.filter((s) => s.n !== parseInt(args[0]));
-        this.persist();
-        return reply("OK DEL");
-      }
-      case "SEL": { this.selected = parseInt(args[0]); return reply("OK SEL"); }
-      case "LIST": {
-        this.slots.forEach((s) => reply(`SLOT ${s.n} ${s.type} ${s.preview}`));
-        return reply("OK LIST");
-      }
-      case "SET": return reply("OK SET");
-      default: return reply("ERR 1 unknown command");
-    }
-  },
-};
-
 // ---------- 송수신 ----------
 async function sendLine(line) {
   log("→", line);
-  if (state.sim) return sim.handle(line);
   if (!state.rxChar) { toastConnectNeeded(); throw new Error("not connected"); }
   const bytes = enc.encode(line + "\n");
   // 기기 MTU는 기본 23 (= ATT 페이로드 20B). 펌웨어가 MTU를 키우지 않으므로
@@ -148,17 +99,21 @@ function onLine(line) {
     const kv = Object.fromEntries(rest.map((t) => t.split("=")));
     $("infFw").textContent = kv.fw || "-";
     $("infBat").textContent = (kv.bat || "-") + "%";
-    $("infOwner").textContent = kv.owner && kv.owner !== "-"
-      ? `${kv.owner} (${kv.serial || ""})` : "-";
+    $("infOwner").textContent = kv.owner && kv.owner !== "-" ? kv.owner : "";
+    if (kv.tag) state.tag = kv.tag;
+    // 기기 이름은 브라우저가 기억한 광고 이름(device.name) 대신 기기가 알려준 값으로 표시
+    // (Bluefy 등은 예전 이름을 캐시하거나 비워 준다). 펌웨어 composeBleName과 같은 규칙
+    if (kv.owner && kv.owner !== "-") $("infDev").textContent = `${kv.owner}의 LED`;
+    else if (curTag()) $("infDev").textContent = `${curTag()} LED`;
     if (kv.owner && kv.owner !== "-") {
       state.ownerName = kv.owner;
     }
     // 설정 탭 이름칸: 기기에 저장된 이름 (입력 중이면 건드리지 않는다)
     if (document.activeElement !== $("nameInput")) {
-      $("nameInput").value = kv.owner && kv.owner !== "-" ? kv.owner : "";
+      $("nameInput").value = kv.owner && kv.owner !== "-" ? kv.owner : curTag();
     }
     // 기기가 알려준 실제 하드웨어 사양을 반영 (보드마다 LED 색·개수가 다르다)
-    // color= 를 주지 않는 기기(미등록 보드·시뮬레이터)에 붙었을 땐 이전 기기의 색을
+    // color= 를 주지 않는 기기(미등록 보드)에 붙었을 땐 이전 기기의 색을
     // 그대로 물고 있으면 안 되므로 기본값으로 되돌린다
     state.monoColor = (kv.color && /^[0-9A-Fa-f]{6}$/.test(kv.color))
       ? kv.color.toUpperCase()
@@ -202,7 +157,7 @@ async function connectTo(device, timeoutMs = 8000) {
     await tx.startNotifications();
     tx.addEventListener("characteristicvaluechanged", onNotify);
     state.device = device;
-    setConnUI(true, device.name || "POV-STICK");
+    setConnUI(true, device.name || (curTag() ? `${curTag()} LED` : "LED"));
     state.pairWait = 0;
     await sendLine("INFO");
     // 슬롯 목록은 INFO 성공(=페어링 완료) 후 onLine에서 이어서 조회하지 않고
@@ -218,7 +173,7 @@ async function connectTo(device, timeoutMs = 8000) {
 // Bluefy 전체화면 모드는 페이지를 새로 로드하고 기기 선택창도 못 띄우므로
 // 이 경로가 유일한 재연결 수단이다 (브라우저가 getDevices를 지원할 때만 가능)
 async function connectKnown(timeoutMs) {
-  if (state.sim || state.device) return false;
+  if (state.device) return false;
   if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return false;
   let devs = [];
   try { devs = await navigator.bluetooth.getDevices(); } catch (_) { return false; }
@@ -229,7 +184,6 @@ async function connectKnown(timeoutMs) {
 }
 
 async function connect() {
-  if (state.sim) return;
   // 1) 아는 기기로 조용히 재연결 (전체화면 등 선택창을 못 띄우는 상황 대응, 최대 ~5초)
   if (await connectKnown()) return;
   // 2) 기기 선택창
@@ -267,12 +221,12 @@ function setConnUI(on, name) {
   $("infDev").textContent = on ? name : "-";
 }
 function toastConnectNeeded() {
-  alert(state.sim ? "" : "기기를 먼저 연결하거나 시뮬레이터 모드를 켜세요 (설정 탭)");
+  alert("완드를 먼저 연결해 주세요 (오른쪽 위 「연결」)");
 }
 
 // ---------- 펌웨어 버전 → UI 모드 ----------
 // fw 1.0.0 이상 = RGB 완드(풀컬러 UI), 미만 = 단색 완드(색 선택 숨김)
-// 판별 불가(시뮬레이터 fw=sim 등)는 **단색**으로 본다 — 현재 존재하는 하드웨어가
+// 판별 불가는 **단색**으로 본다 — 현재 존재하는 하드웨어가
 // 전부 단색이라, 못 쓰는 색 선택 UI를 보여주는 것이 더 혼란스럽다.
 // 3색 LED 완드를 만들면 그 펌웨어의 FW_VERSION을 1.0.0 이상으로 올리면 자동 전환된다.
 function fwIsRgb(fw) {
@@ -614,26 +568,20 @@ $("modeSeg").addEventListener("click", (e) => {
   sendLine(`SET MODE ${b.dataset.mode}`).catch(() => {});
 });
 
-// 완드 이름 저장: 기기 광고 이름이 "<이름>의 LED"로 바뀐다. 비우고 저장 = 이름 지움
+// 기기 색 태그 (GREEN/RED): 연결된 기기의 INFO tag= 우선, 없으면 QR 주소의 ?led=
+function curTag() { return state.tag || LED_TAG || ""; }
+$("nameInput").value = curTag();   // 연결 전에도 기본값(기기 색) 표시
+
+// LED 이름 저장: 기기 광고 이름이 "<이름>의 LED"로 바뀐다.
+// 이름칸 기본값은 기기 색(GREEN/RED) — 비우거나 색 이름 그대로 저장하면 이름을 지운다(→ "GREEN LED")
 // (기기 쪽 한도: 공백 없이 21바이트 = 한글 7자). INFO가 공백으로 나뉘므로 공백은 뺀다
 $("btnSaveName").onclick = () => {
   const nm = $("nameInput").value.replace(/\s+/g, "");
   if (enc.encode(nm).length > 21) { alert("이름이 너무 길어요 (한글 7자, 영문 21자까지)"); return; }
-  $("nameInput").value = nm;
   $("nameInput").blur();
-  sendLine(`SETNAME ${nm || "-"}`).catch(() => {});
-};
-
-$("simToggle").onchange = (e) => {
-  state.sim = e.target.checked;
-  if (state.sim) {
-    disconnect();
-    setConnUI(true, "시뮬레이터");
-    sendLine("INFO");
-    refreshSlots();
-  } else {
-    setConnUI(false);
-  }
+  const clear = !nm || nm.toUpperCase() === curTag().toUpperCase();
+  $("nameInput").value = clear ? curTag() : nm;
+  sendLine(`SETNAME ${clear ? "-" : nm}`).catch(() => {});
 };
 
 // 전체화면 — Bluefy는 전체화면 API 자체가 없다(실기기 채증: requestFullscreen/webkit 모두

@@ -186,9 +186,6 @@ input[type=range] { accent-color: var(--violet); height: 28px; }
   cursor: pointer;
 }
 .seg button.on { background: var(--violet); color: #221346; font-weight: 700; }
-.simrow { flex-direction: row; justify-content: space-between; align-items: center; }
-.simrow small { color: var(--text-dim); }
-.simrow input { width: 20px; height: 20px; accent-color: var(--teal); }
 
 .info-card {
   background: var(--card);

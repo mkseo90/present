@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@latest/dist/galmuri.css">
 <!-- 캐시버스터: app.js/style.css 고칠 때마다 ?v= 숫자를 올릴 것 (GitHub Pages가 10분 캐시) -->
-<link rel="stylesheet" href="style.css?v=32">
+<link rel="stylesheet" href="style.css?v=33">
 </head>
 <body>
 
@@ -95,23 +95,19 @@
       </div>
     </div>
     <div class="setting">
-      <span>완드 이름 <small>저장하면 「이름의 LED」로 검색돼요</small></span>
+      <span>LED 이름 <small>저장하면 「이름의 LED」로 검색돼요</small></span>
       <div class="admin-row">
-        <input id="nameInput" placeholder="이름 (비우면 기본 이름)" style="flex:1"
+        <input id="nameInput" placeholder="이름" style="flex:1"
           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
         <button id="btnSaveName" class="mini send">저장</button>
       </div>
     </div>
     <div class="info-card" id="infoCard">
       <div><span>기기</span><b id="infDev">-</b></div>
-      <div><span>주인</span><b id="infOwner">-</b></div>
+      <div><span>주인</span><b id="infOwner"></b></div>
       <div><span>펌웨어</span><b id="infFw">-</b></div>
       <div><span>배터리</span><b id="infBat">-</b></div>
     </div>
-    <label class="setting simrow">
-      <span>시뮬레이터 모드 <small>(기기 없이 테스트)</small></span>
-      <input type="checkbox" id="simToggle">
-    </label>
     <details class="log-box">
       <summary>통신 로그</summary>
       <pre id="log"></pre>
@@ -186,7 +182,7 @@
     <div class="about-card">
       <div class="about-logo">🪄</div>
       <div class="about-name">선물</div>
-      <div class="about-ver">앱 버전 v0.1 · <span id="buildStamp">빌드 12/07 11:25</span></div>
+      <div class="about-ver">앱 버전 v0.1 · <span id="buildStamp">빌드 12/08 15:17</span></div>
       <div class="about-credits">
         <div><span>앱 · 펌웨어</span><b>민경</b></div>
         <div><span>하드웨어</span><b>지선</b></div>
@@ -202,7 +198,7 @@
   <button data-tab="settings">⚙️<span>설정</span></button>
 </nav>
 
-<script src="font8x8.js?v=32"></script>
-<script src="app.js?v=32"></script>
+<script src="font8x8.js?v=33"></script>
+<script src="app.js?v=33"></script>
 </body>
 </html>
