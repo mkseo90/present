@@ -360,33 +360,6 @@ function hex2rgb(h) {
   return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
 }
 
-// ---------- 프리셋 (앱 로컬 저장 — 송별 메시지 등) ----------
-// 기본 예시 없이 빈 목록에서 시작. 사용자가 "+ 추가"로 직접 채운다
-function getPresets() {
-  return JSON.parse(localStorage.getItem("presets") || "[]");
-}
-function setPresets(p) { localStorage.setItem("presets", JSON.stringify(p)); renderPresets(); }
-function renderPresets() {
-  const ul = $("presetList");
-  ul.innerHTML = "";
-  getPresets().forEach((p, i) => {
-    const li = document.createElement("li");
-    const txt = document.createElement("span");
-    txt.className = "txt";
-    txt.textContent = p.text;
-    const send = document.createElement("button");
-    send.className = "mini send";
-    send.textContent = "보내기";
-    send.onclick = () => sendLine(`SHOW ${p.color} ${p.text}`).catch(() => {});
-    const del = document.createElement("button");
-    del.className = "mini del";
-    del.textContent = "×";
-    del.onclick = () => { const arr = getPresets(); arr.splice(i, 1); setPresets(arr); };
-    li.append(txt, send, del);
-    ul.appendChild(li);
-  });
-}
-
 // ---------- 슬롯 (기기 저장) ----------
 // 기본 메시지 3종(소유자이름/Hello world!/그동안 감사했습니다)은 앱이 아니라
 // **기기가 최초 부팅 때 슬롯 1~3에 시딩**한다 — 그래야 삭제·수정이 진짜로 동작.
@@ -547,12 +520,6 @@ document.querySelectorAll("#symRow .sym").forEach((b) => {
 });
 $("gradA").addEventListener("input", renderPreview);
 $("gradB").addEventListener("input", renderPreview);
-
-$("btnAddPreset").onclick = () => {
-  const text = getSendText();
-  if (!text) { notice("먼저 아이콘을 골라 주세요"); return; }
-  setPresets([...getPresets(), { color: currentColorSpec(), text }]);
-};
 
 $("bright").oninput = (e) => { $("brightVal").textContent = e.target.value + "%"; };
 $("bright").onchange = (e) => sendLine(`SET BRIGHT ${e.target.value}`).catch(() => {});
@@ -744,5 +711,4 @@ if (!("bluetooth" in navigator)) {
   setTimeout(() => { connectKnown(6000).catch(() => {}); }, 500);
 }
 
-renderPresets();
 setMonoUI(true);   // 기본 = 단색 완드 UI. 내부에서 renderPreview()까지 수행
