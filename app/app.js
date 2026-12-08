@@ -136,7 +136,7 @@ function onLine(line) {
       }
       return;
     }
-    alert("기기 오류: " + line);
+    notice("기기 오류: " + line);
   }
 }
 
@@ -200,7 +200,7 @@ async function connect() {
       // "버튼이 무반응"으로 보이므로 반드시 화면에 알린다
       fsToast("기기를 선택하지 못했어요 — 선택창이 안 뜬다면 전체화면을 잠깐 해제하고 연결해 보세요");
     } else {
-      alert("연결 실패: " + err.message);
+      notice("연결 실패: " + err.message);
     }
   }
 }
@@ -221,7 +221,7 @@ function setConnUI(on, name) {
   $("infDev").textContent = on ? name : "-";
 }
 function toastConnectNeeded() {
-  alert("완드를 먼저 연결해 주세요 (오른쪽 위 「연결」)");
+  notice("완드를 먼저 연결해 주세요 (오른쪽 위 「연결」)");
 }
 
 // ---------- 펌웨어 버전 → UI 모드 ----------
@@ -550,7 +550,7 @@ $("gradB").addEventListener("input", renderPreview);
 
 $("btnAddPreset").onclick = () => {
   const text = getSendText();
-  if (!text) { alert("먼저 아이콘을 골라 주세요"); return; }
+  if (!text) { notice("먼저 아이콘을 골라 주세요"); return; }
   setPresets([...getPresets(), { color: currentColorSpec(), text }]);
 };
 
@@ -577,7 +577,7 @@ $("nameInput").value = curTag();   // 연결 전에도 기본값(기기 색) 표
 // (기기 쪽 한도: 공백 없이 21바이트 = 한글 7자). INFO가 공백으로 나뉘므로 공백은 뺀다
 $("btnSaveName").onclick = () => {
   const nm = $("nameInput").value.replace(/\s+/g, "");
-  if (enc.encode(nm).length > 21) { alert("이름이 너무 길어요 (한글 7자, 영문 21자까지)"); return; }
+  if (enc.encode(nm).length > 21) { notice("이름이 너무 길어요 (한글 7자, 영문 21자까지)"); return; }
   $("nameInput").blur();
   const clear = !nm || nm.toUpperCase() === curTag().toUpperCase();
   $("nameInput").value = clear ? curTag() : nm;
@@ -626,6 +626,26 @@ function tryFullscreen() {
 }
 // 실패 사유를 화면에 직접 보여주는 토스트 (로그 열어보지 않아도 되게)
 let fsToastEl = null;
+// 안내창: 브라우저 alert()는 Bluefy에서 버튼이 「앱 소개」로 나와 헷갈린다 → 앱 안의 창으로
+let noticeEl = null;
+function notice(msg) {
+  if (!noticeEl) {
+    noticeEl = document.createElement("div");
+    noticeEl.style.cssText = "position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.55);" +
+      "display:none;align-items:center;justify-content:center;padding:24px";
+    noticeEl.innerHTML = '<div style="background:#2A2740;color:#EDEAF7;border-radius:16px;padding:20px 18px 14px;' +
+      'max-width:320px;width:100%;box-shadow:0 8px 24px rgba(0,0,0,.5);text-align:center">' +
+      '<div class="nt-msg" style="font-size:15px;line-height:1.5;white-space:pre-line;word-break:keep-all;margin-bottom:16px"></div>' +
+      '<button class="nt-close" style="width:100%;padding:11px;border:0;border-radius:10px;background:#7C5CE0;' +
+      'color:#fff;font-size:15px;font-weight:700">닫기</button></div>';
+    noticeEl.querySelector(".nt-close").onclick = () => (noticeEl.style.display = "none");
+    noticeEl.onclick = (e) => { if (e.target === noticeEl) noticeEl.style.display = "none"; };
+    document.body.appendChild(noticeEl);
+  }
+  noticeEl.querySelector(".nt-msg").textContent = msg;
+  noticeEl.style.display = "flex";
+}
+
 function fsToast(msg) {
   if (!fsToastEl) {
     fsToastEl = document.createElement("div");
@@ -677,7 +697,7 @@ function applyAdmin() { $("adminPanel").classList.toggle("hidden", !isAdmin()); 
       taps = 0;
       localStorage.setItem("admin", isAdmin() ? "0" : "1");
       applyAdmin();
-      alert(isAdmin() ? "관리자 모드 ON" : "관리자 모드 OFF");
+      notice(isAdmin() ? "관리자 모드 ON" : "관리자 모드 OFF");
     }
   });
   applyAdmin();
@@ -702,7 +722,7 @@ $("rawCmd").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btnRa
 
 $("btnSetOwner").onclick = () => {
   const nm = $("ownName").value.trim(), sr = $("ownSerial").value.trim(), co = $("ownColor").value.trim();
-  if (!nm || !sr || !/^[0-9A-Fa-f]{6}$/.test(co)) { alert("이름/시리얼/색(RRGGBB)을 확인하세요"); return; }
+  if (!nm || !sr || !/^[0-9A-Fa-f]{6}$/.test(co)) { notice("이름/시리얼/색(RRGGBB)을 확인하세요"); return; }
   if (!confirm(`이 완드의 주인을 "${nm}"(으)로 주입할까요?\n광고 이름은 재부팅 후 "${nm}의 LED"가 됩니다.`)) return;
   sendLine(`SETOWNER ${nm} ${sr} ${co.toUpperCase()}`).catch(() => {});
 };
