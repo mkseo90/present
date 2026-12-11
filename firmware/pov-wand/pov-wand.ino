@@ -141,6 +141,13 @@ struct OwnerRec {
   bool valid;
 } ownerRec;
 
+// 뒷면 화면 가운데 줄 문구 (앱 설정에서 SETMSG로 저장, 비면 빈 줄). 파일 /oledmsg
+#define OLED_MSG_MAX 48   // 바이트 (한글 16자)
+char oledMsg[OLED_MSG_MAX + 1] = "";
+bool oledDirty = false;   // 문구가 바뀌면 다음 oledTick에서 바로 다시 그림
+bool saveOledMsg(const char* m);
+void loadOledMsg();
+
 // 플래시 접근 함수는 아래 슬롯 저장 섹션에 있다 (아두이노 자동 프로토타입 순서 회피용 선언)
 bool loadOwner();
 bool saveOwner(const char* name, const char* serial, const char* color);
@@ -495,6 +502,8 @@ void loadConfig() {}
 bool loadOwner() { return false; }
 bool saveOwner(const char*, const char*, const char*) { return false; }
 void clearOwner() {}
+bool saveOledMsg(const char*) { return false; }
+void loadOledMsg() {}
 void seedDefaultSlots() {}
 #else
 // 파일 /s<N>: [type(1B: 'T'/'I')][colorspec\n(TXT)] payload
@@ -580,6 +589,34 @@ uint8_t usedSlots() {
     if (f.open(path, FILE_O_READ)) { used++; f.close(); }
   }
   return used;
+}
+
+// 화면 문구 파일 /oledmsg: 문구 그대로 (빈 문구 = 파일 삭제)
+bool saveOledMsg(const char* m) {
+  InternalFS.remove("/oledmsg");
+  copyUtf8(oledMsg, sizeof(oledMsg), m);
+  if (!m[0]) return true;
+  File f(InternalFS);
+  if (!f.open("/oledmsg", FILE_O_WRITE)) return false;
+  f.write((const uint8_t*)oledMsg, strlen(oledMsg));
+  f.close();
+  return true;
+}
+
+void loadOledMsg() {
+  oledMsg[0] = 0;
+  File f(InternalFS);
+  if (!f.open("/oledmsg", FILE_O_READ)) return;
+  int n = f.read((uint8_t*)oledMsg, OLED_MSG_MAX);
+  f.close();
+  oledMsg[n > 0 ? n : 0] = 0;
+  // 손상 대비: 끝이 UTF-8 문자 중간이면 잘라낸다
+  size_t L = strlen(oledMsg), k = L;
+  while (k > 0 && ((uint8_t)oledMsg[k - 1] & 0xC0) == 0x80) k--;
+  if (k > 0 && ((uint8_t)oledMsg[k - 1] & 0xC0) == 0xC0) {
+    uint8_t lead = oledMsg[k - 1]; size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+    if (L - (k - 1) < need) oledMsg[k - 1] = 0;
+  }
 }
 
 // 주인 정보 파일 /owner: "이름\n시리얼\n색\n" (사람이 읽을 수 있는 형식)
@@ -743,6 +780,19 @@ void handleLine(char* line) {
            (ownerRec.valid && ownerRec.name[0]) ? ownerRec.name : "-",
            ownerRec.valid ? ownerRec.serial : "-", myMac,
            effectiveColor(), NUM_LEDS, myTag[0] ? myTag : "-");
+    replyf("MSG %s", oledMsg);   // 화면 문구 (공백 포함 가능 → 별도 줄)
+    return;
+  }
+
+  // 뒷면 화면 가운데 문구: SETMSG <문구…> (공백 허용) / SETMSG - (지움)
+  if (strcmp(cmd, "SETMSG") == 0) {
+    char* m = strtok(nullptr, "");
+    while (m && *m == ' ') m++;
+    if (!m || strcmp(m, "-") == 0) m = (char*)"";
+    if (strlen(m) > OLED_MSG_MAX) { reply("ERR 2 message too long"); return; }
+    if (!saveOledMsg(m)) { reply("ERR 3 storage unavailable"); return; }
+    oledDirty = true;
+    replyf("OK SETMSG %s", oledMsg);
     return;
   }
 
@@ -907,8 +957,7 @@ void handleLine(char* line) {
   //   TEST chase   1개씩 순차 점등 (전류 1/7 — 전원 여유 없을 때 확인용)
   //   TEST pin <n> n번 채널만 계속 점등 (멀티미터 프로빙 / 죽은 채널 특정)
   //   TEST drive low|high  GPIO 구동 세기 (S0S1 ~2mA / H0H1 ~9mA)
-  //     주의: SET BRIGHT는 LED_TYPE 3에서 아무 효과가 없다(digitalWrite 켜짐/꺼짐뿐).
-  //           단색 직결 LED의 실질적인 밝기 조절 수단은 이 구동 세기다.
+  //     참고: LED_TYPE 3의 SET BRIGHT는 잔상 그리는 동안 붙이는 하드웨어 PWM으로 낸다(ledPwmAttach).
   //   TEST end     해제(일반 표시 복귀)
   if (strcmp(cmd, "TEST") == 0) {
     char* m = strtok(nullptr, " ");
@@ -1209,17 +1258,34 @@ void tapTick() {
 #if USE_OLED
 #include <Wire.h>
 bool oledOk = false;
+uint8_t oledAddr = 0x3C;   // 부팅 때 0x3C → 0x3D 순으로 찾는다
 uint8_t oledBuf[1024];   // 128x64 / 8
+// 풀업이 없거나 약해 버스가 LOW로 읽히는 보드(RED·노란, 2026-12-11)용 직접 구동 모드:
+// 하드웨어 Wire(오픈드레인, 타임아웃 없음) 대신 핀을 직접 HIGH/LOW로 밀어 보낸다.
+// ACK는 기다리지 않으므로 화면이 없어도 멈추지 않는다 (SSD1306은 쓰기만 하면 된다).
+bool oledSoft = false;
+static inline void bbD() { delayMicroseconds(2); }
+static inline void bbSet(int p, bool hi) { pinMode(p, OUTPUT); digitalWrite(p, hi ? HIGH : LOW); }
+void bbStart() { bbSet(PIN_WIRE_SDA, 1); bbSet(PIN_WIRE_SCL, 1); bbD(); bbSet(PIN_WIRE_SDA, 0); bbD(); bbSet(PIN_WIRE_SCL, 0); bbD(); }
+void bbStop()  { bbSet(PIN_WIRE_SDA, 0); bbD(); bbSet(PIN_WIRE_SCL, 1); bbD(); bbSet(PIN_WIRE_SDA, 1); bbD(); }
+void bbByte(uint8_t b) {
+  for (int i = 7; i >= 0; i--) { bbSet(PIN_WIRE_SDA, (b >> i) & 1); bbD(); bbSet(PIN_WIRE_SCL, 1); bbD(); bbSet(PIN_WIRE_SCL, 0); bbD(); }
+  pinMode(PIN_WIRE_SDA, INPUT); bbD(); bbSet(PIN_WIRE_SCL, 1); bbD(); bbSet(PIN_WIRE_SCL, 0); bbD();   // ACK 자리(안 봄)
+}
 
 void oledCmd(uint8_t c) {
-  Wire.beginTransmission(0x3C);
+  if (oledSoft) { bbStart(); bbByte(oledAddr << 1); bbByte(0x00); bbByte(c); bbStop(); return; }
+  Wire.beginTransmission(oledAddr);
   Wire.write((uint8_t)0x00);
   Wire.write(c);
   Wire.endTransmission();
 }
 
 // I2C 버스 점유/반환 (D4/D5를 LED와 시분할)
+void ledPwmDetach();
 void oledBusTake() {
+  ledPwmDetach();   // D4/D5가 PWM에 물려 있으면 I2C와 충돌
+  if (oledSoft) return;
   Wire.begin();
   Wire.setClock(400000);
 }
@@ -1237,7 +1303,7 @@ void ledReclaimI2cPins() {
 }
 
 void oledBusRelease() {
-  Wire.end();
+  if (!oledSoft) Wire.end();
   ledReclaimI2cPins();
 }
 
@@ -1253,14 +1319,40 @@ bool i2cBusIdle() {
     Serial.printf("OLED: I2C bus not idle (SDA=%d SCL=%d) - skip\n", sda, scl);
     return false;
   }
+  Serial.println("OLED: I2C bus idle (SDA=1 SCL=1)");
   return true;
 }
 
 bool oledInit() {
-  if (!i2cBusIdle()) { ledReclaimI2cPins(); return false; }
+  if (!i2cBusIdle()) {
+    // 버스가 LOW = 풀업 없음/약함. 화면은 붙어 있을 수 있으니 직접 구동으로 그린다
+    oledSoft = true;
+    oledAddr = 0x3C;
+    Serial.println("OLED: soft drive mode (no ACK check, addr 0x3C)");
+  }
   oledBusTake();
-  Wire.beginTransmission(0x3C);
-  if (Wire.endTransmission() != 0) { oledBusRelease(); return false; }   // 없음
+  if (!oledSoft) {
+    // 진단: 응답하는 I2C 주소 전부 출력 (접촉 불량·주소 차이 확인용)
+    Serial.print("OLED: i2c scan:");
+    int found = 0;
+    for (uint8_t a = 0x08; a < 0x78; a++) {
+      Wire.beginTransmission(a);
+      if (Wire.endTransmission() == 0) { Serial.printf(" 0x%02X", a); found++; }
+    }
+    Serial.println(found ? "" : " (none)");
+    // 0x3C → 0x3D, 접촉이 불안정할 수 있어 몇 번 재시도
+    bool ack = false;
+    for (int t = 0; t < 3 && !ack; t++) {
+      static const uint8_t ADDRS[] = { 0x3C, 0x3D };
+      for (uint8_t a : ADDRS) {
+        Wire.beginTransmission(a);
+        if (Wire.endTransmission() == 0) { oledAddr = a; ack = true; break; }
+      }
+      if (!ack) delay(20);
+    }
+    if (!ack) { oledBusRelease(); return false; }   // 없음
+    Serial.printf("OLED: SSD1306 at 0x%02X\n", oledAddr);
+  }
   static const uint8_t seq[] = {
     0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
     0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF };
@@ -1277,8 +1369,14 @@ bool oledInit() {
 void oledShow() {
   oledCmd(0x21); oledCmd(0); oledCmd(127);   // 컬럼 범위
   oledCmd(0x22); oledCmd(0); oledCmd(7);     // 페이지 범위
+  if (oledSoft) {
+    bbStart(); bbByte(oledAddr << 1); bbByte(0x40);
+    for (int i = 0; i < 1024; i++) bbByte(oledBuf[i]);
+    bbStop();
+    return;
+  }
   for (int i = 0; i < 1024; i += 16) {
-    Wire.beginTransmission(0x3C);
+    Wire.beginTransmission(oledAddr);
     Wire.write((uint8_t)0x40);
     Wire.write(oledBuf + i, 16);
     Wire.endTransmission();
@@ -1363,9 +1461,9 @@ void oledRender() {
                    : myTag[0] ? myTag : "POV WAND";
   int w = oledTextWidth(name, 2);
   oledText(w < 128 ? (128 - w) / 2 : 0, 1, name, 2);
-  if (ownerRec.valid) {
-    w = oledTextWidth(ownerRec.serial, 1);
-    oledText(w < 128 ? (128 - w) / 2 : 0, 4, ownerRec.serial, 1);
+  if (oledMsg[0]) {   // 가운데 줄: 앱에서 저장한 문구
+    w = oledTextWidth(oledMsg, 1);
+    oledText(w < 128 ? (128 - w) / 2 : 0, 4, oledMsg, 1);
   }
   int pct = readBattery();
   oledBattIcon(4, 6, pct);
@@ -1391,11 +1489,13 @@ void oledTick() {
   if (sw.swinging || testHold >= 0 || cfg.mode == MODE_POV) { wasBusy = true; return; }
   bool justStopped = wasBusy;
   wasBusy = false;
-  if (!justStopped && last != 0 && millis() - last < 10000) return;
+  if (!justStopped && !oledDirty && last != 0 && millis() - last < 10000) return;
+  oledDirty = false;
   if (justStopped) delay(50);   // 종료 직후 잔여 토글이 가라앉을 시간
   last = millis();
   oledRender();
 }
+
 #endif  // USE_OLED
 
 // ---------------- LED 출력 ----------------
@@ -1433,6 +1533,7 @@ bool isAnalogCapable(uint8_t d) {
 //   ~0mV     정상(부하 없음 또는 GND 쪽 LED)
 //   높은 값  핀이 양전원 쪽에 물려 있음 (공통 애노드 배선 등)
 void probePins(bool pullup) {
+  ledPwmDetach();
   analogReference(AR_INTERNAL);   // 0..3600mV
   analogReadResolution(12);
   for (int y = 0; y < NUM_LEDS; y++)
@@ -1480,6 +1581,7 @@ void restorePins() {
 // 판독: up이 VDD에 가깝고 dn이 0이면 = 아무것도 안 달림.
 //       dn이 높게 뜨면 = 양전원 쪽 부하(저항 풀업이면 ~2.4V, 다이오드면 더 낮게 클램프)
 void probeSweep() {
+  ledPwmDetach();
   analogReference(AR_INTERNAL);
   analogReadResolution(12);
   static const uint8_t PROBE_PINS[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
@@ -1505,12 +1607,59 @@ void probeSweep() {
 }
 #endif
 
+#if LED_TYPE == 3
+// 밝기(SET BRIGHT): 단색 직결 LED는 GPIO 켜짐/꺼짐뿐이라, 잔상을 그리는 동안만 하드웨어
+// PWM(62.5 kHz, 8비트)을 핀에 붙여 실제 LED 밝기를 낮춘다. 컬럼 시간 중 켜 두는 비율을
+// 줄이는 방식은 점이 짧아질 뿐 어두워지지 않는다(움직이는 광원이라 눈이 같은 밝기로 본다).
+// PWM0은 부트로더 잔여 설정, PWM2는 tone()이 쓰므로 PWM1(앞 4채널)·PWM3(나머지)을 쓴다.
+// 획이 끝나면 떼어 GPIO로 되돌린다 — D4/D5는 OLED I2C와 시분할이라 상시 점유하면 안 된다
+bool ledPwmOn = false;
+uint16_t ledPwmDuty = 255;
+HardwarePWM& ledPwmOf(int y) { return y < 4 ? HwPWM1 : HwPWM3; }
+
+// 밝기 % → PWM 듀티. 눈의 밝기 감각에 맞춰 제곱 곡선 (50% → 듀티 25%), 최소 1
+uint16_t brightDuty() {
+  return max(1, (int)((uint32_t)cfg.bright * cfg.bright * 255 / 10000));
+}
+
+// force = 밝기 100%여도 붙인다 (대기 물결처럼 LED마다 밝기가 다른 표시용)
+void ledPwmAttach(bool force = false) {
+  ledPwmDuty = brightDuty();
+  if (ledPwmOn || (cfg.bright >= 100 && !force)) return;
+  for (int y = 0; y < NUM_LEDS; y++) {
+    HardwarePWM& pwm = ledPwmOf(y);
+    pwm.setResolution(8);
+    pwm.addPin(LED_PINS[y]);       // 내부에서 pinMode(OUTPUT) → 구동 세기가 기본으로 돌아감
+  }
+  setLedDrive(true);
+  ledPwmOn = true;
+  for (int y = 0; y < NUM_LEDS; y++) ledPwmOf(y).writePin(LED_PINS[y], 0);
+}
+
+void ledPwmDetach() {
+  if (!ledPwmOn) return;
+  for (int y = 0; y < NUM_LEDS; y++) ledPwmOf(y).removePin(LED_PINS[y]);
+  HwPWM1.stop();
+  HwPWM3.stop();
+  ledPwmOn = false;
+  for (int y = 0; y < NUM_LEDS; y++) {
+    pinMode(LED_PINS[y], OUTPUT);
+    digitalWrite(LED_PINS[y], LOW);
+  }
+  setLedDrive(true);
+}
+#else
+void ledPwmAttach(bool force = false) {}
+void ledPwmDetach() {}
+#endif
+
 void outputColumn(uint16_t col) {
 #if LED_TYPE == 3
   // 단색 직결: 픽셀에 색이 조금이라도 있으면 ON (색 정보는 무시, 켜짐/꺼짐만)
   for (int y = 0; y < NUM_LEDS; y++) {
     bool on = content.px[col][y][0] | content.px[col][y][1] | content.px[col][y][2];
-    digitalWrite(LED_PINS[y], on ? HIGH : LOW);
+    if (ledPwmOn) ledPwmOf(y).writePin(LED_PINS[y], on ? ledPwmDuty : 0);
+    else digitalWrite(LED_PINS[y], on ? HIGH : LOW);
   }
 #elif LED_TYPE
   for (int y = 0; y < NUM_LEDS; y++) {
@@ -1522,6 +1671,13 @@ void outputColumn(uint16_t col) {
   strip.show();
 #endif
 }
+// 컬럼 하나를 colUs 동안 유지한다
+void waitUs(uint32_t us) {
+  if (us >= 1000) delay(us / 1000);          // ms 단위는 RTOS 양보(yield)하는 delay로
+  delayMicroseconds(us % 1000);
+}
+void holdColumn(uint32_t colUs) { waitUs(colUs); }
+
 // 내장 LED 비콘. 보드 리비전마다 폴라리티가 달라서 토글로 처리 — 어느 쪽이든 깜빡인다
 void beaconTick() {
 #if DEBUG_BEACON
@@ -1536,6 +1692,10 @@ void beaconTick() {
 
 void ledsOff() {
 #if LED_TYPE == 3
+  if (ledPwmOn) {
+    for (int y = 0; y < NUM_LEDS; y++) ledPwmOf(y).writePin(LED_PINS[y], 0);
+    return;
+  }
   for (int y = 0; y < NUM_LEDS; y++) digitalWrite(LED_PINS[y], LOW);
 #elif LED_TYPE
   strip.clear();
@@ -1550,14 +1710,19 @@ void idleGlow() {
     // OLED가 있으면 대기 표시는 화면이 담당 — LED는 전부 소등 (사용자 결정).
     // I2C 라인에 파형이 전혀 없으므로 화면이 깨질 일도 없고 배터리도 아낀다.
     // 잔상(스윙) 중에만 7줄 전부 쓰고, 스윙이 끝나면 oledTick이 즉시 재초기화한다.
+    ledPwmDetach();
     for (int y = 0; y < NUM_LEDS; y++) digitalWrite(LED_PINS[y], LOW);
   } else {
-    // OLED 없는 구성: 기존 물결 유지 (아래에서 위로, 한 번에 2~3개)
+    // OLED 없는 구성: 7개 전부 켜고 그라데이션(50 70 90 100 90 70 50 %)을 물결처럼 돌린다
+    // (아래에서 위로, 120 ms마다 한 칸). %는 설정 밝기 기준. LED마다 밝기가 달라 PWM을 붙여 둔다
+    static const uint8_t WAVE[NUM_LEDS] = { 50, 70, 90, 100, 90, 70, 50 };
     static uint16_t phase = 0;
     phase++;
+    ledPwmAttach(true);
+    uint8_t k = (phase / 6) % NUM_LEDS;
     for (int y = 0; y < NUM_LEDS; y++) {
-      uint8_t d = (y + phase / 6) % NUM_LEDS;
-      digitalWrite(LED_PINS[y], d < 3 ? HIGH : LOW);
+      uint32_t b = (uint32_t)cfg.bright * WAVE[(y + k) % NUM_LEDS] / 100;   // 실효 밝기 %
+      ledPwmOf(y).writePin(LED_PINS[y], max(1, (int)(b * b * 255 / 10000)));
     }
   }
 #elif LED_TYPE
@@ -1711,6 +1876,7 @@ void setup() {
   tapEngineInit();   // 하드웨어 더블탭 엔진 설정
 #endif
   setupBle();   // 내부에서 findOwner() 까지 수행한다 (광고 이름에 필요)
+  loadOledMsg();
   seedDefaultSlots();   // 최초 1회: 크리스마스 아이콘 슬롯 (owner 확정 후여야 함)
   // 부팅 직후 첫 스윙부터 시작 슬롯을 보여준다 (연말판: 이름 글씨 크레딧 없음)
   if (!loadSlot(cfg.startSlot)) {
@@ -1775,6 +1941,7 @@ void loop() {
 #if LED_TYPE == 3
   // HW 검사 모드 (TEST 명령): 일반 표시를 멈추고 지정 패턴 유지
   if (testHold >= 0) {
+    ledPwmDetach();
     static uint16_t chase = 0;
     chase++;
     for (int y = 0; y < NUM_LEDS; y++) {
@@ -1828,10 +1995,10 @@ void loop() {
     bool rev = cfg.twoway ? ((fdir < 0) != (cfg.flip != 0)) : false;
     if (!centerInStroke(fdir, colUs, n)) { ledsOff(); return; }
     uint16_t c;
+    ledPwmAttach();
     for (c = 0; c < n; c++) {
       outputColumn(rev ? content.cols - 1 - c : c0 + c);
-      if (colUs >= 1000) delay(colUs / 1000);          // ms 단위는 RTOS 양보(yield)하는 delay로
-      delayMicroseconds(colUs % 1000);
+      holdColumn(colUs);
       pollBle();
       if ((c & 7) == 7) {                              // 8컬럼마다 방향 점검
         imuTick();
@@ -1840,6 +2007,7 @@ void loop() {
       }
     }
     ledsOff();
+    ledPwmDetach();
     Serial.printf("[pov] p%u %u/%u cols colUs=%lu draw=%lums back=%lums\n", povPage, c, n,
                   (unsigned long)colUs, (unsigned long)drawStrokeMs(),
                   (unsigned long)dirStrokeMs[onewayDir() < 0]);
@@ -1870,15 +2038,16 @@ void loop() {
       bool rev = cfg.twoway ? ((fdir < 0) != (cfg.flip != 0)) : false;
       if (!centerInStroke(fdir, colUs, n)) { ledsOff(); return; }
       uint16_t c;
+      ledPwmAttach();
       for (c = 0; c < n; c++) {
         outputColumn(rev ? content.cols - 1 - c : c0 + c);
-        if (colUs >= 1000) delay(colUs / 1000);
-        delayMicroseconds(colUs % 1000);
+        holdColumn(colUs);
         pollBle();
         imuTick();   // 그리는 중에도 다음 반전을 놓치지 않게
         if (sw.dir != fdir || !sw.swinging) break;   // 스트로크가 끝남 → 넘쳐서 거울로 그리지 않게 중단
       }
       ledsOff();
+      ledPwmDetach();
       Serial.printf("[pov] p%u %u/%u cols colUs=%lu draw=%lums back=%lums\n", povPage, c, n,
                     (unsigned long)colUs, (unsigned long)drawStrokeMs(),
                     (unsigned long)dirStrokeMs[onewayDir() < 0]);
