@@ -11,7 +11,7 @@ const DEFAULT_LED_COUNT = 7;
 
 const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder();
-const dec = new TextDecoder();
+let dec = new TextDecoder();
 
 // ---------- 내 완드 (QR 주소의 ?led=GREEN) ----------
 // 안내서 QR이 ?led=<기기 색> 을 붙여 연다. 한 번 들어오면 기억해서(홈 화면 앱은 주소
@@ -66,7 +66,8 @@ async function sendLine(line) {
 
 let rxBuf = "";
 function onNotify(e) {
-  rxBuf += dec.decode(e.target.value);
+  // stream: BLE 조각 경계에 걸린 한글(3바이트)을 다음 조각과 이어서 해석
+  rxBuf += dec.decode(e.target.value, { stream: true });
   let idx;
   while ((idx = rxBuf.indexOf("\n")) >= 0) {
     const line = rxBuf.slice(0, idx).trim();
@@ -154,6 +155,7 @@ async function connectTo(device, timeoutMs = 8000) {
     const svc = await server.getPrimaryService(NUS_SERVICE);
     state.rxChar = await svc.getCharacteristic(NUS_RX);
     const tx = await svc.getCharacteristic(NUS_TX);
+    dec = new TextDecoder(); rxBuf = "";   // 새 연결은 남은 조각 없이 시작
     await tx.startNotifications();
     tx.addEventListener("characteristicvaluechanged", onNotify);
     state.device = device;
