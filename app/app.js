@@ -322,8 +322,13 @@ function renderPreview() {
 function drawPreview(cv, text) {
   // 단색 완드는 기기가 알려준 LED 개수만큼만 (bit0부터). RGB 완드는 8행 전체
   const H = state.mono ? state.ledCount : 8;
-  const { cols, truncated } = textToColumns(text);
+  const { cols: raw, truncated } = textToColumns(text);
   const total = colorWidth(text);
+  // 앞뒤 빈 컬럼(글자 간격)을 걷어내고 양쪽에 1칸씩 똑같이 둬서 가운데 정렬
+  let a = 0, b = raw.length;
+  while (a < b && !raw[a]) a++;
+  while (b > a && !raw[b - 1]) b--;
+  const cols = a < b ? [0, ...raw.slice(a, b), 0] : raw;
 
   // backing store를 컬럼 수에 맞춰 잡고 CSS(width:100%)가 축소하게 둔다.
   // 그래야 긴 문구도 잘리지 않고, image-rendering:pixelated로 도트가 선명하다
