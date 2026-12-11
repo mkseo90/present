@@ -192,20 +192,21 @@ async function connectKnown(timeoutMs) {
 }
 
 async function connect() {
-  // 1) 아는 기기로 조용히 재연결 (전체화면 등 선택창을 못 띄우는 상황 대응, 최대 ~5초)
-  if (await connectKnown()) return;
-  // 2) 기기 선택창
+  // 「연결」은 항상 선택창부터 — 예전엔 아는 기기로 먼저 조용히 붙어서 직전 완드만 연결됐다.
+  // 관리자 모드에선 QR 색(?led=) 필터를 풀어 여러 완드를 번갈아 고를 수 있게 한다
+  const t0 = Date.now();
   try {
-    // QR로 들어온 경우(LED_TAG) 그 완드만 보이게 태그 UUID로 거른다
+    const tag = isAdmin() ? "" : LED_TAG;
     const device = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [LED_TAG ? tagUuid16(LED_TAG) : NUS_SERVICE] }],
+      filters: [{ services: [tag ? tagUuid16(tag) : NUS_SERVICE] }],
       optionalServices: [NUS_SERVICE],
     });
     await connectTo(device);
   } catch (err) {
     if (err.name === "NotFoundError") {
-      // 선택창이 취소됐거나(사용자) 아예 못 떴거나(Bluefy 전체화면) — 조용히 삼키면
-      // "버튼이 무반응"으로 보이므로 반드시 화면에 알린다
+      // 선택창이 아예 못 뜬 경우(Bluefy 전체화면)는 순식간에 실패한다 → 아는 기기로 조용히 재연결.
+      // 사람이 선택창을 닫은 경우(시간이 걸림)는 재연결하지 않고 안내만
+      if (Date.now() - t0 < 800 && await connectKnown()) return;
       fsToast("기기를 선택하지 못했어요 — 선택창이 안 뜬다면 전체화면을 잠깐 해제하고 연결해 보세요");
     } else {
       notice("연결 실패: " + err.message);
