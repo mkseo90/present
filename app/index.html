@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@latest/dist/galmuri.css">
 <!-- 캐시버스터: app.js/style.css 고칠 때마다 ?v= 숫자를 올릴 것 (GitHub Pages가 10분 캐시) -->
-<link rel="stylesheet" href="style.css?v=38">
+<link rel="stylesheet" href="style.css?v=39">
 </head>
 <body>
 
@@ -98,6 +98,14 @@
         <button id="btnSaveName" class="mini send">저장</button>
       </div>
     </div>
+    <div class="setting">
+      <span>화면 문구 <small>뒷면 화면 가운데에 나와요 (14자까지)</small></span>
+      <div class="admin-row">
+        <input id="msgInput" placeholder="비우면 표시 안 함" style="flex:1" maxlength="14"
+          autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+        <button id="btnSaveMsg" class="mini send">저장</button>
+      </div>
+    </div>
     <div class="info-card" id="infoCard">
       <div><span>기기</span><b id="infDev">-</b></div>
       <div><span>주인</span><b id="infOwner"></b></div>
@@ -178,7 +186,7 @@
     <div class="about-card">
       <div class="about-logo">🪄</div>
       <div class="about-name">선물</div>
-      <div class="about-ver">앱 버전 v0.1 · <span id="buildStamp">빌드 12/11 16:38</span></div>
+      <div class="about-ver">앱 버전 v0.1 · <span id="buildStamp">빌드 12/11 18:16</span></div>
       <div class="about-credits">
         <div><span>앱 · 펌웨어</span><b>민경</b></div>
         <div><span>하드웨어</span><b>지선</b></div>
@@ -194,7 +202,7 @@
   <button data-tab="settings">⚙️<span>설정</span></button>
 </nav>
 
-<script src="font8x8.js?v=38"></script>
-<script src="app.js?v=38"></script>
+<script src="font8x8.js?v=39"></script>
+<script src="app.js?v=39"></script>
 </body>
 </html>

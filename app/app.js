@@ -91,6 +91,12 @@ function onLine(line) {
   } else if (head === "INFO" || (head === "OK" && rest[0] === "INFO") ) {
     // INFO fw=.. slots=.. used=.. bat=.. mode=.. bright=..
   }
+  if (head === "MSG" || (head === "OK" && rest[0] === "SETMSG")) {
+    // 뒷면 화면 문구 (공백 포함 가능 → INFO와 별도 줄). 입력 중이면 건드리지 않는다
+    const m = (head === "MSG" ? rest : rest.slice(1)).join(" ");
+    if (document.activeElement !== $("msgInput")) $("msgInput").value = m;
+    if (head === "OK") fsToast(m ? `화면 문구를 바꿨어요 — 「${m}」` : "화면 문구를 지웠어요");
+  }
   if (head === "INFO") {
     // 페어링 재시도 중이었다면 성공 — 대기 종료, 슬롯 목록 이어서 조회
     if (state.pairWait) {
@@ -552,6 +558,15 @@ $("btnSaveName").onclick = () => {
   $("nameInput").value = clear ? curTag() : nm;
   sendLine(`SETNAME ${clear ? "-" : nm}`).catch(() => {});
 };
+
+// 뒷면 화면 가운데 문구: SETMSG <문구> (공백 허용, 비우면 지움). 기기 한도 48바이트, 화면 폭 14칸(글자당 9px)
+$("btnSaveMsg").onclick = () => {
+  const m = $("msgInput").value.trim();
+  if ([...m].length > 14 || enc.encode(m).length > 48) { notice("문구가 너무 길어요 (14자까지)"); return; }
+  $("msgInput").blur();
+  sendLine(`SETMSG ${m || "-"}`).catch(() => {});
+};
+$("msgInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btnSaveMsg").click(); });
 
 // 전체화면 — Bluefy는 전체화면 API 자체가 없다(실기기 채증: requestFullscreen/webkit 모두
 // undefined). 그런 브라우저에서는 ⛶ 버튼·자동 시도·실패 토스트가 전부 무의미하므로 숨긴다.
