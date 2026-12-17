@@ -725,9 +725,53 @@ $("btnClrOwner").onclick = () => {
   if (confirm("주인 정보를 삭제할까요?")) sendLine("CLROWNER").catch(() => {});
 };
 
+// 블루투스가 안 되는 브라우저(아이폰 카메라로 QR을 찍으면 열리는 Safari 등):
+// 주소를 한 번에 복사해 Bluefy 주소창에 붙여넣게 안내한다. 주소에 ?led= 가 그대로 담긴다
+function showOpenInBluefy() {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const url = location.href;
+  const el = document.createElement("div");
+  el.style.cssText = "position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.6);" +
+    "display:flex;align-items:center;justify-content:center;padding:24px";
+  el.innerHTML = '<div style="background:#2A2740;color:#EDEAF7;border-radius:16px;padding:20px 18px 14px;' +
+    'max-width:340px;width:100%;box-shadow:0 8px 24px rgba(0,0,0,.5);text-align:center;word-break:keep-all">' +
+    '<div class="ob-title" style="font-size:17px;font-weight:700;margin-bottom:10px"></div>' +
+    '<div class="ob-msg" style="font-size:14px;line-height:1.6;margin-bottom:14px;white-space:pre-line"></div>' +
+    '<input class="ob-url" readonly style="width:100%;box-sizing:border-box;padding:9px;border-radius:8px;' +
+    'border:1px solid #4A4566;background:#1B1930;color:#B9B3D6;font-size:12px;margin-bottom:10px">' +
+    '<button class="ob-copy" style="width:100%;padding:12px;border:0;border-radius:10px;background:#7C5CE0;' +
+    'color:#fff;font-size:16px;font-weight:700;margin-bottom:8px">주소 복사</button>' +
+    '<a class="ob-store" style="display:block;font-size:13px;color:#B9A6FF;margin:6px 0 8px"></a>' +
+    '<button class="ob-close" style="width:100%;padding:9px;border:0;border-radius:10px;background:transparent;' +
+    'color:#8A87A0;font-size:13px">닫기</button></div>';
+  el.querySelector(".ob-title").textContent = ios ? "Bluefy 앱에서 열어 주세요" : "블루투스가 안 되는 브라우저예요";
+  el.querySelector(".ob-msg").textContent = ios
+    ? "아이폰 Safari는 LED bar와 연결할 수 없어요.\n\n① 아래 「주소 복사」를 누르고\n② Bluefy 앱을 열어 주소창을 길게 눌러\n③ 「붙여넣기 및 이동」을 누르세요."
+    : "크롬 같은 블루투스 지원 브라우저에서 이 주소를 열어 주세요.";
+  const inp = el.querySelector(".ob-url");
+  inp.value = url;
+  const store = el.querySelector(".ob-store");
+  if (ios) { store.href = "https://apps.apple.com/app/id1492822055"; store.textContent = "Bluefy가 없다면 여기서 설치"; }
+  else store.remove();
+  const btn = el.querySelector(".ob-copy");
+  btn.onclick = async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(url); ok = true; } catch (_) {}
+    if (!ok) {   // 예전 방식: 입력칸을 선택해 복사
+      inp.focus(); inp.select(); inp.setSelectionRange(0, url.length);
+      try { ok = document.execCommand("copy"); } catch (_) {}
+    }
+    btn.textContent = ok ? "복사했어요 ✓ 이제 Bluefy를 여세요" : "주소를 길게 눌러 복사해 주세요";
+  };
+  el.querySelector(".ob-close").onclick = () => el.remove();
+  document.body.appendChild(el);
+}
+
 if (!("bluetooth" in navigator)) {
   $("btnConnect").textContent = "BLE 미지원";
   $("btnConnect").disabled = true;
+  showOpenInBluefy();
 } else {
   // 페이지가 새로 뜰 때(특히 Bluefy 전체화면 진입은 페이지를 다시 로드한다)
   // 이전에 허용한 기기로 조용히 자동 재연결 — 실패해도 아무 표시 없이 넘어간다
