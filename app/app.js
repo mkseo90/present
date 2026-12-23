@@ -13,24 +13,6 @@ const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder();
 let dec = new TextDecoder();
 
-// ---------- 내 완드 (QR 주소의 ?led=GREEN) ----------
-// 안내서 QR이 ?led=<기기 색> 을 붙여 연다. 한 번 들어오면 기억해서(홈 화면 앱은 주소
-// 뒷부분을 버린다) 기기 선택창에 그 완드만 보이게 한다. 이름은 사용자가 바꾸므로
-// 이름이 아니라 펌웨어가 광고하는 태그 UUID로 거른다
-// 펌웨어 tagUuid16()과 같은 식: FNV-1a → 0xA000 | 하위 12비트
-function tagUuid16(tag) {
-  let h = 2166136261;
-  for (const b of enc.encode(tag)) { h ^= b; h = Math.imul(h, 16777619) >>> 0; }
-  return 0xA000 | (h & 0x0FFF);
-}
-const LED_TAG = (() => {
-  try {
-    const q = new URLSearchParams(location.search).get("led");
-    if (q && /^[A-Za-z0-9]{1,8}$/.test(q)) localStorage.setItem("ledTag", q.toUpperCase());
-    return localStorage.getItem("ledTag") || "";
-  } catch (_) { return ""; }
-})();
-
 // ---------- 상태 ----------
 const state = {
   device: null,
@@ -107,7 +89,7 @@ function onLine(line) {
     $("infFw").textContent = kv.fw || "-";
     $("infBat").textContent = (kv.bat || "-") + "%";
     $("infOwner").textContent = kv.owner && kv.owner !== "-" ? kv.owner : "";
-    if (kv.tag) state.tag = kv.tag;
+    if (kv.tag) state.tag = kv.tag === "-" ? "" : kv.tag;   // "-" = 색 표에 없는 보드
     // 기기 이름은 브라우저가 기억한 광고 이름(device.name) 대신 기기가 알려준 값으로 표시
     // (Bluefy 등은 예전 이름을 캐시하거나 비워 준다). 펌웨어 composeBleName과 같은 규칙
     if (kv.owner && kv.owner !== "-") $("infDev").textContent = `${kv.owner}의 LED`;
@@ -193,12 +175,11 @@ async function connectKnown(timeoutMs) {
 
 async function connect() {
   // 「연결」은 항상 선택창부터 — 예전엔 아는 기기로 먼저 조용히 붙어서 직전 완드만 연결됐다.
-  // 관리자 모드에선 QR 색(?led=) 필터를 풀어 여러 완드를 번갈아 고를 수 있게 한다
+  // 색으로 거르지 않고 LED bar를 전부 보여준다 (선택창에서 이름을 보고 고른다)
   const t0 = Date.now();
   try {
-    const tag = isAdmin() ? "" : LED_TAG;
     const device = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [tag ? tagUuid16(tag) : NUS_SERVICE] }],
+      filters: [{ services: [NUS_SERVICE] }],
       optionalServices: [NUS_SERVICE],
     });
     await connectTo(device);
@@ -549,9 +530,8 @@ $("modeSeg").addEventListener("click", (e) => {
   sendLine(`SET MODE ${b.dataset.mode}`).catch(() => {});
 });
 
-// 기기 색 태그 (GREEN/RED): 연결된 기기의 INFO tag= 우선, 없으면 QR 주소의 ?led=
-function curTag() { return state.tag || LED_TAG || ""; }
-$("nameInput").value = curTag();   // 연결 전에도 기본값(기기 색) 표시
+// 기기 색 태그 (GREEN/RED): 연결된 기기의 INFO tag=
+function curTag() { return state.tag || ""; }
 
 // LED 이름 저장: 기기 광고 이름이 "<이름>의 LED"로 바뀐다.
 // 이름칸 기본값은 기기 색(GREEN/RED) — 비우거나 색 이름 그대로 저장하면 이름을 지운다(→ "GREEN LED")
@@ -726,7 +706,7 @@ $("btnClrOwner").onclick = () => {
 };
 
 // 블루투스가 안 되는 브라우저(아이폰 카메라로 QR을 찍으면 열리는 Safari 등):
-// 주소를 한 번에 복사해 Bluefy 주소창에 붙여넣게 안내한다. 주소에 ?led= 가 그대로 담긴다
+// 주소를 한 번에 복사해 Bluefy 주소창에 붙여넣게 안내한다.
 function showOpenInBluefy() {
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
